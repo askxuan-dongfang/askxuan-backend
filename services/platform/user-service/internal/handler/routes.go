@@ -17,6 +17,7 @@ import (
 // RegisterHandlers 注册 user 服务路由
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	server.Use(middleware.CorsFunc)
+	registerBoardAnalytics(server, svcCtx)
 
 	// ============ C端用户分组 ============
 	server.AddRoutes([]rest.Route{

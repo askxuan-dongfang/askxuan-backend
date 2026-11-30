@@ -11,6 +11,35 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+func TestBoardAnalyticsGuestBoundary(t *testing.T) {
+	const path = "/api/v1/users/analytics/events"
+	for _, tc := range []struct {
+		method, path, bearer string
+		allowed              bool
+	}{
+		{"POST", path, "", true},
+		{"POST", path, "Bearer invalid", false},
+		{"GET", path, "", false},
+		{"POST", path + "/extra", "", false},
+		{"GET", "/api/v1/admin/users/analytics/boards", "", false},
+	} {
+		called := false
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("Authorization", tc.bearer)
+		req.Header.Set(HeaderUserID, "999")
+		h := Auth("test-secret", nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			called = true
+			if r.Header.Get(HeaderUserID) != "" {
+				t.Fatal("unverified user ID was forwarded")
+			}
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if called != tc.allowed {
+			t.Fatalf("%s %s %q: reached service %v", tc.method, tc.path, tc.bearer, called)
+		}
+	}
+}
+
 func TestMarketingActivityGuestReadBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string

@@ -133,7 +133,8 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 					}
 				}
 			}
-			if publicRead && r.Header.Get("Authorization") == "" {
+			anonymousAnalytics := r.Method == http.MethodPost && r.URL.Path == "/api/v1/users/analytics/events"
+			if (publicRead || anonymousAnalytics) && r.Header.Get("Authorization") == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -151,6 +152,10 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 			}
 			if claims.IsRefreshToken() || (claims.UserType != "user" && claims.UserType != "admin" && claims.UserType != "service") || (claims.UserType != "service" && claims.UserId <= 0) {
 				common.JsonError(w, common.ErrTokenInvalid)
+				return
+			}
+			if anonymousAnalytics && claims.UserType != "user" {
+				common.JsonError(w, common.ErrRoleForbidden)
 				return
 			}
 
