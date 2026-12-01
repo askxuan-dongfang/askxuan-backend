@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ func TestBoardActivityCounts(t *testing.T) {
 		{Actor: "u:7", Client: "ios", Board: "shop", Action: "visit", Time: at(0, 4)},
 		{Actor: "g:h5:guest", Client: "h5", Board: "ai", Action: "visit", Time: at(0, 5)},
 		{Actor: "u:8", Client: "ios", Board: "ai", Action: "click", Placement: "home", Time: at(0, 6)},
+		{Actor: "u:7", Client: "h5", Board: "ai", Action: "visit", Time: at(1, 1)},
 	}
 	business := []reportEvent{
 		{Actor: "u:7", Board: "ai", Action: "ask", Time: at(0, 2), DurationMS: 1300},
@@ -40,6 +42,10 @@ func TestBoardActivityCounts(t *testing.T) {
 		t.Fatalf("cross-board and cross-client daily users: %+v", got)
 	}
 	ai := report.Boards[3]
+	wantUsage := BoardUsage{Users: 1, Visitors: 1, MultiDay: 1}
+	if report.Usage != wantUsage || ai.Usage != wantUsage || ai.Visits != 4 || ai.DwellSamples != 2 {
+		t.Fatalf("usage must deduplicate people across clients and count active dates separately: platform=%+v ai=%+v", report.Usage, ai)
+	}
 	if ai.Entry != (BoardRate{Total: 1, Matched: 1}) || ai.Placements[2].Matched != 0 ||
 		ai.KeyUsers != 2 || ai.Funnel[0].Users != 2 || ai.Funnel[1].Users != 1 ||
 		ai.Funnel[2].Users != 1 || *ai.DwellMS != 3000 || *ai.AILatencyMS != 1500 {
@@ -160,6 +166,17 @@ func TestBoardAnalyticsMySQL(t *testing.T) {
 	h5, err := ReadBoardReport(ctx, db, 7, "h5", now)
 	if err != nil || h5.Boards[1].Revisit != (BoardRate{Total: 1, Matched: 0}) {
 		t.Fatalf("client-filtered revisit: %+v %v", h5, err)
+	}
+	paid := BoardBusinessStat{Board: "diy", Action: "paid", Users: 2, Records: 3}
+	for _, history := range []BoardBusiness{report.Business, h5.Business} {
+		if history.From != "2025-09-03" || history.To != "2025-12-01" || !slices.Contains(history.Rows, paid) {
+			t.Fatalf("90-day business counts must include qualifying historical payments across clients: %+v", history)
+		}
+	}
+	emptyStart := time.Date(2000, 1, 1, 0, 0, 0, 0, boardTime)
+	emptyHistory, err := readBoardBusiness(ctx, db, emptyStart, emptyStart.AddDate(0, 0, 90))
+	if err != nil || emptyHistory.Rows == nil || len(emptyHistory.Rows) != 0 {
+		t.Fatalf("an empty history must return an empty list: %+v %v", emptyHistory, err)
 	}
 	personal, err := ReadUserBoardActivity(ctx, db, owner, now)
 	if err != nil || len(personal) != 1 || personal[0].Days != 3 || personal[0].LastUsed != "2025-12-01 10:00" {

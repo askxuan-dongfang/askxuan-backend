@@ -118,6 +118,12 @@ type BoardDay struct {
 	Visitors int    `json:"visitors"`
 }
 
+type BoardUsage struct {
+	Users    int `json:"users"`
+	Visitors int `json:"visitors"`
+	MultiDay int `json:"multiDay"`
+}
+
 type BoardStep struct {
 	Action string `json:"action"`
 	Users  int    `json:"users"`
@@ -131,6 +137,9 @@ type BoardEntry struct {
 type BoardSummary struct {
 	Board          string       `json:"board"`
 	Trend          []BoardDay   `json:"trend"`
+	Usage          BoardUsage   `json:"usage"`
+	Visits         int          `json:"visits"`
+	DwellSamples   int          `json:"dwellSamples"`
 	Entry          BoardRate    `json:"entry"`
 	Placements     []BoardEntry `json:"placements"`
 	DwellMS        *int         `json:"dwellMs"`
@@ -150,6 +159,8 @@ type BoardReport struct {
 	PurchaseFrom  string         `json:"purchaseFrom"`
 	PurchaseTo    string         `json:"purchaseTo"`
 	Trend         []BoardDay     `json:"trend"`
+	Usage         BoardUsage     `json:"usage"`
+	Business      BoardBusiness  `json:"business"`
 	Boards        []BoardSummary `json:"boards"`
 }
 
@@ -191,6 +202,10 @@ func ReadBoardReport(ctx context.Context, db sqlx.SqlConn, days int, client stri
 	}
 	summarizeBoardEvents(resp, events, business, start, days, client)
 
+	resp.Business, err = readBoardBusiness(ctx, db, today.AddDate(0, 0, -89), end)
+	if err != nil {
+		return nil, err
+	}
 	revisits, err := boardRevisits(ctx, db, client, revisitStart, revisitEnd)
 	if err != nil {
 		return nil, err
@@ -261,12 +276,14 @@ func summarizeBoardEvents(out *BoardReport, events, business []reportEvent, star
 			daily[scope][day][event.Actor] = struct{}{}
 		}
 	}
-	dayTrend := func(scope string) []BoardDay {
+	visitSummary := func(scope string) ([]BoardDay, BoardUsage) {
 		trend := make([]BoardDay, days)
+		activeDays := make(map[string]int)
 		for i := range trend {
 			day := start.AddDate(0, 0, i).Format(boardDate)
 			trend[i].Date = day
 			for actor := range daily[scope][day] {
+				activeDays[actor]++
 				if strings.HasPrefix(actor, "u:") {
 					trend[i].Users++
 				} else {
@@ -274,9 +291,20 @@ func summarizeBoardEvents(out *BoardReport, events, business []reportEvent, star
 				}
 			}
 		}
-		return trend
+		var usage BoardUsage
+		for actor, count := range activeDays {
+			if strings.HasPrefix(actor, "u:") {
+				usage.Users++
+			} else {
+				usage.Visitors++
+			}
+			if count >= 2 {
+				usage.MultiDay++
+			}
+		}
+		return trend, usage
 	}
-	out.Trend = dayTrend("platform")
+	out.Trend, out.Usage = visitSummary("platform")
 	all := append(events, business...)
 	order := map[string]int{"show": 0, "click": 1, "visit": 2, "request": 3, "design": 3, "product": 3, "ask": 3, "participate": 3, "save": 4, "cart": 4, "paid": 5, "fulfilled": 6}
 	sort.SliceStable(all, func(i, j int) bool {
@@ -287,7 +315,8 @@ func summarizeBoardEvents(out *BoardReport, events, business []reportEvent, star
 		return all[i].Time < all[j].Time
 	})
 	for _, board := range boards {
-		row := BoardSummary{Board: board.name, Trend: dayTrend(board.name), Placements: make([]BoardEntry, 0, len(placements))}
+		trend, usage := visitSummary(board.name)
+		row := BoardSummary{Board: board.name, Trend: trend, Usage: usage, Placements: make([]BoardEntry, 0, len(placements))}
 		for _, step := range board.steps {
 			row.Funnel = append(row.Funnel, BoardStep{Action: step})
 		}
@@ -314,8 +343,11 @@ func summarizeBoardEvents(out *BoardReport, events, business []reportEvent, star
 				}
 				continue
 			}
-			if event.Action == "visit" && event.DurationMS > 0 {
-				dwell = append(dwell, event.DurationMS)
+			if event.Action == "visit" {
+				row.Visits++
+				if event.DurationMS > 0 {
+					dwell = append(dwell, event.DurationMS)
+				}
 			}
 			if event.Client != "" || client == "" || stage[event.Actor] > 0 {
 				if event.Action == board.keyAction {
@@ -352,6 +384,7 @@ func summarizeBoardEvents(out *BoardReport, events, business []reportEvent, star
 			row.Placements = append(row.Placements, BoardEntry{Placement: placement, BoardRate: BoardRate{Total: len(shown), Matched: len(clicked)}})
 		}
 		row.Entry = BoardRate{Total: len(shownUsers), Matched: len(clickedUsers)}
+		row.DwellSamples = len(dwell)
 		row.KeyUsers, row.DwellMS, row.AILatencyMS = len(keyUsers), boardMedian(dwell), boardMedian(latency)
 		if board.name == "points" {
 			rate := BoardRate{Total: len(campaigns)}
