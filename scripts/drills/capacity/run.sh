@@ -6,10 +6,10 @@ cd "$(dirname "$0")"
 users=${1:-10000}
 out=$(mktemp -d "$CAPACITY_BUILD_DIR/mixed-$users.XXXXXX")
 compose=(docker compose -p askxuan-capacity -f compose.yaml)
-"${compose[@]}" start blue green >/dev/null
+"${compose[@]}" start blue green amber >/dev/null
 restore() { "${compose[@]}" start blue >/dev/null; }
 trap restore EXIT
-"${compose[@]}" run --rm --no-deps driver -users "$users" -http-connections "${CAPACITY_HTTP_CONNECTIONS:-0}" -ramp "${CAPACITY_RAMP:-60s}" -hold "${CAPACITY_HOLD:-90s}" -write-spread "${CAPACITY_WRITE_SPREAD:-40s}" -out "/results/${out##*/}" -fault &
+"${compose[@]}" run --rm --no-deps driver -users "$users" -http-connections "${CAPACITY_HTTP_CONNECTIONS:-0}" -ramp "${CAPACITY_RAMP:-60s}" -hold "${CAPACITY_HOLD:-180s}" -write-spread "${CAPACITY_WRITE_SPREAD:-40s}" -ring-probes="${CAPACITY_RING_PROBES:-false}" -wait-for-calls="${CAPACITY_CALL_WAIT:-true}" -out "/results/${out##*/}" -fault &
 pid=$!
 echo "Run directory: $out"
 while [[ ! -e "$out/cut-request" ]]; do

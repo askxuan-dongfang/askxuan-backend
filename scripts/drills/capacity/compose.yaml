@@ -43,6 +43,7 @@ services:
     environment: {RABBITMQ_DEFAULT_USER: capacity, RABBITMQ_DEFAULT_PASS: capacity-local-only}
   blue: *node
   green: *node
+  amber: *node
   driver:
     image: ubuntu:24.04
     profiles: [drill]
@@ -57,7 +58,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../../deploy/nginx/ha:/etc/nginx/capacity:ro
-    depends_on: [blue, green]
+    depends_on: [blue, green, amber]
     networks: [default, loopback]
     ports: ["127.0.0.1:18586:8080"]
     ulimits:

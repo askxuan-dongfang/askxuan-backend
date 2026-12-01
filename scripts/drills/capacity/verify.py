@@ -34,6 +34,13 @@ material_stock, sku_stock, reserved = query("""
     SELECT m.stock, s.stock, COALESCE((SELECT SUM(i.quantity) FROM askxuan_diy.diy_order_item i
     WHERE i.material_id=m.id),0) FROM askxuan_diy.material m
     JOIN askxuan_diy.material_sku s ON s.material_id=m.id AND s.spec='10mm' WHERE m.id=800001""")
+# Count orders independently of the idempotency table so an extra unlinked order cannot disappear from the reconciliation.
+unlinked_orders, = query("""
+    SELECT COUNT(DISTINCT o.id) FROM askxuan_diy.diy_order o
+    JOIN askxuan_diy.diy_order_item i ON i.order_id=o.id AND i.material_id=800001
+    WHERE o.design_id BETWEEN 800001 AND 810000 AND o.user_id=CAST(o.design_id AS CHAR)
+      AND NOT EXISTS (SELECT 1 FROM askxuan_diy.diy_checkout_request r WHERE r.user_id=o.user_id
+          AND CAST(r.response->>'$.id' AS UNSIGNED)=o.id)""")
 phase_counts = {}
 complete = True
 for phase in [1, 2] if run["nodeFailure"] else [1]:
@@ -49,13 +56,13 @@ for phase in [1, 2] if run["nodeFailure"] else [1]:
     phase_counts[phase] = {"chatPairs": pairs, "readThroughReply": reads, "orders": purchases}
     expected_orders = sum(n % 20 == 0 for n in range(run["users"] * 6 // 10 + 1, run["users"] + 1))
     complete &= pairs == reads == run["mix"]["chat"] and purchases == expected_orders
-intact = (checkout_keys == orders == matching_buyers and saved_messages == distinct_messages
+intact = (unlinked_orders == 0 and checkout_keys == orders == matching_buyers and saved_messages == distinct_messages
           and material_stock + reserved == sku_stock + reserved == 500000)
 result = {"run": run_id, "checkoutKeys": checkout_keys, "distinctOrders": orders,
           "ordersForCorrectBuyer": matching_buyers, "messages": saved_messages,
           "distinctMessages": distinct_messages, "fixtureInitialStock": 500000,
           "remainingMaterial": material_stock, "remainingSKU": sku_stock, "reservedUnitsAllRuns": reserved,
-          "phases": phase_counts, "integrityPassed": intact, "fullCoverage": complete}
+          "unlinkedFixtureOrdersAllRuns": unlinked_orders, "phases": phase_counts, "integrityPassed": intact, "fullCoverage": complete}
 (folder / "reconciliation.json").write_text(json.dumps(result, indent=2) + "\n")
 print(json.dumps(result))
 sys.exit(0 if intact and complete else 1)

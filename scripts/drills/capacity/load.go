@@ -21,6 +21,7 @@ import (
 
 	"github.com/askxuan/common"
 	"github.com/askxuan/common/adminpolicy"
+	"github.com/google/uuid"
 	"golang.org/x/net/websocket"
 )
 
@@ -32,6 +33,7 @@ var stage atomic.Int32
 var phaseTimes [3]atomic.Int64
 var faultStarting atomic.Bool
 var writeSpread time.Duration
+var incomingPath = "chats/incoming-call"
 
 func phaseLabel(p int32) string {
 	if p == 1 && faultStarting.Load() {
@@ -43,10 +45,11 @@ func phaseLabel(p int32) string {
 var mu sync.Mutex
 
 type stat struct {
-	OK, Failed int
-	Bins       [12001]int
-	MaxMS      int
-	FirstError string
+	OK, Failed                int
+	Bins                      [12001]int
+	MaxMS                     int
+	FirstError                string
+	FirstErrorAt, LastErrorAt int64
 }
 
 var stats = map[string]*stat{}
@@ -75,7 +78,9 @@ func measure(name string, start time.Time, err error, phase int32) {
 		v.Failed++
 		if v.FirstError == "" {
 			v.FirstError = err.Error()
+			v.FirstErrorAt = time.Now().UnixMilli()
 		}
+		v.LastErrorAt = time.Now().UnixMilli()
 	}
 }
 func api(ctx context.Context, token, method, path string, body any) (json.RawMessage, error) {
@@ -229,15 +234,21 @@ func (v *vu) park(ctx context.Context) {
 		dead := make(chan struct{})
 		go func() {
 			defer close(dead)
+			// Drain every byte using one buffer per client, including a marker split across reads.
+			const state = `"type":"state"`
+			buf := make([]byte, 16<<10)
+			tail := 0
 			for {
 				conn.SetReadDeadline(time.Now().Add(75 * time.Second))
-				var frame []byte
-				if websocket.Message.Receive(conn, &frame) != nil {
-					return
-				}
-				if bytes.Contains(frame, []byte(`"type":"state"`)) {
+				n, err := conn.Read(buf[tail:])
+				if n > 0 && bytes.Contains(buf[:tail+n], []byte(state)) {
 					v.mark(stage.Load())
 				}
+				if err != nil {
+					return
+				}
+				end := tail + n
+				tail = copy(buf, buf[max(0, end-len(state)+1):end])
 			}
 		}()
 		pace := 4 * time.Second
@@ -278,6 +289,29 @@ func (v *vu) user(ctx context.Context, master string) {
 		v.park(ctx)
 		return
 	}
+	// The H5 shell polls independently while the user sends a message or checks out.
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		for ctx.Err() == nil {
+			p := stage.Load()
+			start := time.Now()
+			data, err := api(ctx, v.token, "GET", incomingPath, nil)
+			if ctx.Err() != nil {
+				return
+			}
+			measure("incoming-call", start, err, p)
+			delay := 3 * time.Second
+			var hint struct{ PollAfterMs int }
+			if err == nil && json.Unmarshal(data, &hint) == nil && hint.PollAfterMs == 30000 {
+				delay = 30 * time.Second
+			}
+			if !sleep(ctx, delay) {
+				return
+			}
+		}
+	}()
+	defer func() { <-pollDone }()
 	path := fmt.Sprintf("chats/CAP%d/messages", v.id)
 	var completed [3]bool
 	var acknowledged [3]int64
@@ -287,7 +321,6 @@ func (v *vu) user(ctx context.Context, master string) {
 		interval = 4 * time.Second
 	}
 	next := time.Now()
-	nextPoll := next
 	for ctx.Err() == nil {
 		p := stage.Load()
 		if !time.Now().Before(next) {
@@ -351,11 +384,19 @@ func (v *vu) user(ctx context.Context, master string) {
 				}
 			case "chat":
 				marker := fmt.Sprintf("cap-%s-%d-%d", runID, v.id, p)
+				request := func(step, token, method, url string, payload any) (json.RawMessage, error) {
+					started := time.Now()
+					data, err := api(ctx, token, method, url, payload)
+					if ctx.Err() == nil {
+						measure("chat."+step, started, err, p)
+					}
+					return data, err
+				}
 				if !completed[p] && due {
-					_, e = api(ctx, v.token, "POST", path, map[string]string{"clientMessageId": marker, "kind": "text", "content": marker})
+					_, e = request("send", v.token, "POST", path, map[string]string{"clientMessageId": marker, "kind": "text", "content": marker})
 					var page json.RawMessage
 					if e == nil {
-						page, e = api(ctx, master, "GET", path+"?size=50", nil)
+						page, e = request("master-read", master, "GET", path+"?size=50", nil)
 						if e == nil && p == 2 && completed[1] && !bytes.Contains(page, []byte(fmt.Sprintf("cap-%s-%d-1-reply", runID, v.id))) {
 							e = errors.New("previously acknowledged reply missing after failover")
 						}
@@ -364,10 +405,10 @@ func (v *vu) user(ctx context.Context, master string) {
 						}
 					}
 					if e == nil {
-						_, e = api(ctx, master, "POST", path, map[string]string{"clientMessageId": marker + "-reply", "kind": "text", "content": marker + "-reply"})
+						_, e = request("reply", master, "POST", path, map[string]string{"clientMessageId": marker + "-reply", "kind": "text", "content": marker + "-reply"})
 					}
 					if e == nil {
-						page, e = api(ctx, v.token, "GET", path+"?size=50", nil)
+						page, e = request("receive", v.token, "GET", path+"?size=50", nil)
 						if e == nil && !bytes.Contains(page, []byte(marker+"-reply")) {
 							e = errors.New("customer did not receive reply")
 						}
@@ -377,7 +418,10 @@ func (v *vu) user(ctx context.Context, master string) {
 						if json.Unmarshal(page, &w) == nil && len(w.List) > 0 {
 							acknowledged[p] = w.List[len(w.List)-1].ID
 						}
-						_, e = api(ctx, v.token, "POST", fmt.Sprintf("chats/CAP%d/read", v.id), map[string]int64{"throughId": acknowledged[p]})
+						_, e = request("receipt", v.token, "POST", fmt.Sprintf("chats/CAP%d/read", v.id), map[string]int64{"throughId": acknowledged[p]})
+					}
+					if ctx.Err() == nil {
+						measure("chat.exchange", start, e, p)
 					}
 				} else {
 					counts = completed[p]
@@ -385,7 +429,7 @@ func (v *vu) user(ctx context.Context, master string) {
 					if p > 0 && !completed[p] {
 						cursor = acknowledged[p-1]
 					}
-					_, e = api(ctx, v.token, "GET", fmt.Sprintf("%s?size=50&afterId=%d", path, cursor), nil)
+					_, e = request("poll", v.token, "GET", fmt.Sprintf("%s?size=50&afterId=%d", path, cursor), nil)
 				}
 			}
 			if ctx.Err() != nil {
@@ -398,37 +442,127 @@ func (v *vu) user(ctx context.Context, master string) {
 			}
 			next = time.Now().Add(interval)
 		}
-		if !time.Now().Before(nextPoll) {
-			tick := time.Now()
-			data, err := api(ctx, v.token, "GET", "chats/incoming-call", nil)
-			if ctx.Err() != nil {
-				return
-			}
-			measure("incoming-call", tick, err, p)
-			var hint struct{ PollAfterMs int }
-			interval := 3 * time.Second
-			if err == nil && json.Unmarshal(data, &hint) == nil && hint.PollAfterMs == 30000 {
-				interval = 30 * time.Second
-			}
-			nextPoll = time.Now().Add(interval)
-		}
-		if !sleep(ctx, max(time.Millisecond, min(time.Until(next), time.Until(nextPoll)))) {
+		if !sleep(ctx, time.Until(next)) {
 			return
 		}
 	}
 }
+
+type ringSample struct {
+	Direction  string `json:"direction"`
+	AcceptedMS int64  `json:"acceptedMs"`
+	ObservedMS int64  `json:"observedMs"`
+	Error      string `json:"error,omitempty"`
+}
+
+// Start just after an empty poll so discovery includes the normal H5 polling delay.
+func probeRing(ctx context.Context, caller, callee, conversation string, sample *ringSample) error {
+	type result struct {
+		Call *struct{ ID, ConversationID, State string }
+	}
+	var idle result
+	data, err := api(ctx, callee, "GET", "chats/incoming-call", nil)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(data, &idle) != nil || idle.Call != nil {
+		return errors.New("expected an idle recipient")
+	}
+	start := time.Now()
+	path := "chats/" + conversation + "/calls"
+	id := uuid.NewString()
+	data, err = api(ctx, caller, "POST", path, map[string]string{"action": "start", "kind": "audio", "sdp": "v=0\r\nisolated-capacity-probe", "clientId": id})
+	if err != nil {
+		return err
+	}
+	sample.AcceptedMS = time.Since(start).Milliseconds()
+	var invitation result
+	if json.Unmarshal(data, &invitation) != nil || invitation.Call == nil || invitation.Call.ID != id || invitation.Call.State != "ringing" {
+		return errors.New("invitation was not accepted")
+	}
+	next := start.Add(3 * time.Second)
+	for {
+		if !sleep(ctx, max(time.Duration(0), time.Until(next))) {
+			return ctx.Err()
+		}
+		data, err = api(ctx, callee, "GET", incomingPath, nil)
+		if err != nil {
+			return err
+		}
+		var seen result
+		if err = json.Unmarshal(data, &seen); err != nil {
+			return err
+		}
+		if seen.Call != nil {
+			if seen.Call.ID != id || seen.Call.ConversationID != conversation || seen.Call.State != "ringing" {
+				return errors.New("recipient received a different invitation")
+			}
+			sample.ObservedMS = time.Since(start).Milliseconds()
+			break
+		}
+		next = time.Now().Add(3 * time.Second)
+	}
+	data, err = api(ctx, callee, "POST", path+"/"+id, map[string]string{"action": "reject"})
+	if err != nil {
+		return err
+	}
+	var ended result
+	if json.Unmarshal(data, &ended) != nil || ended.Call == nil || ended.Call.ID != id || ended.Call.State != "rejected" {
+		return errors.New("callee could not dismiss the invitation")
+	}
+	return nil
+}
+
+// Match the node being stopped to the room owner IDs observed on live sockets.
+func blueParkOwner(ctx context.Context) (string, error) {
+	const url = "http://blue:8096/quiet-api/"
+	session, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"session", nil)
+	resp, err := client.Do(session)
+	if err != nil {
+		return "", err
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"rooms", nil)
+	for _, cookie := range resp.Cookies() {
+		req.AddCookie(cookie)
+	}
+	resp, err = client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var rooms []struct{ ID string }
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&rooms) != nil || len(rooms) == 0 {
+		return "", errors.New("blue node did not report its occupied rooms")
+	}
+	parts := strings.SplitN(rooms[0].ID, "-", 3)
+	if len(parts) != 3 || parts[0] != "park" || parts[1] == "" {
+		return "", errors.New("blue node returned an invalid room ID")
+	}
+	return parts[1], nil
+}
+
 func main() {
 	n := flag.Int("users", 10000, "distinct simulated users")
 	connections := flag.Int("http-connections", 0, "HTTP connection limit, defaults to one per user")
 	ramp := flag.Duration("ramp", 60*time.Second, "arrival ramp")
-	hold := flag.Duration("hold", 90*time.Second, "full-load time per phase")
+	hold := flag.Duration("hold", 180*time.Second, "full-load time per phase")
 	dir := flag.String("out", "", "local run directory")
 	fault := flag.Bool("fault", false, "request an external stop of the isolated blue node")
+	probes := flag.Bool("ring-probes", false, "check invitation discovery in both directions during each full-load phase")
+	waitForCalls := flag.Bool("wait-for-calls", true, "use the H5 incoming-call wait protocol")
 	flag.DurationVar(&writeSpread, "write-spread", 40*time.Second, "spread each group of sends and purchases over this interval, use 0 for a burst")
 	flag.Parse()
+	if *waitForCalls {
+		incomingPath += "?wait=1"
+	}
 	writeSpread = min(max(0, writeSpread), *hold/2)
 	if *n < 10 || *n > 10000 || *dir == "" {
 		panic("users 10..10000 and out required")
+	}
+	if *fault && *n/10 < 3 {
+		panic("the three-node fault drill needs at least 30 users")
 	}
 	if *connections == 0 {
 		*connections = *n
@@ -480,8 +614,40 @@ func main() {
 	phaseStarts := [3]int64{start.UnixMilli(), time.Now().UnixMilli(), 0}
 	phaseTimes[1].Store(phaseStarts[1])
 	stage.Store(1)
+	var rings [2][]ringSample
+	probePhase := func(p int32) {
+		if !*probes {
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v := users[len(users)-1]
+			for _, direction := range []string{"master-to-customer", "customer-to-master"} {
+				caller, callee := masterToken, v.token
+				if direction == "customer-to-master" {
+					caller, callee = callee, caller
+				}
+				probeCtx, stop := context.WithTimeout(ctx, min(30*time.Second, *hold/2))
+				sample := ringSample{Direction: direction}
+				if err := probeRing(probeCtx, caller, callee, fmt.Sprintf("CAP%d", v.id), &sample); err != nil {
+					sample.Error = err.Error()
+				} else if stage.Load() != p || (p == 1 && faultStarting.Load()) {
+					sample.Error = "probe crossed the stage boundary"
+				}
+				stop()
+				rings[p-1] = append(rings[p-1], sample)
+			}
+		}()
+	}
+	probePhase(1)
 	time.Sleep(*hold)
+	var stoppedOwner string
 	if *fault {
+		stoppedOwner, e = blueParkOwner(ctx)
+		if e != nil {
+			panic(e)
+		}
 		faultStarting.Store(true)
 		if e = os.WriteFile(filepath.Join(*dir, "cut-request"), []byte(runID), 0600); e != nil {
 			panic(e)
@@ -499,8 +665,10 @@ func main() {
 		phaseStarts[2] = time.Now().UnixMilli()
 		phaseTimes[2].Store(phaseStarts[2])
 		stage.Store(2)
+		probePhase(2)
 		time.Sleep(*hold)
 	}
+	finalActivePark := activeSockets.Load()
 	cancel()
 	wg.Wait()
 	coverage := map[string]map[string]int{}
@@ -538,8 +706,12 @@ func main() {
 			}
 			return s.MaxMS + 1
 		}
-		metrics[key] = map[string]any{"ok": s.OK, "failed": s.Failed, "p95msUpper": percent(.95), "p99msUpper": percent(.99), "maxMs": s.MaxMS, "example": s.FirstError}
-		if strings.HasPrefix(key, "1/") && s.Failed > 0 {
+		m := map[string]any{"ok": s.OK, "failed": s.Failed, "p95msUpper": percent(.95), "p99msUpper": percent(.99), "maxMs": s.MaxMS, "example": s.FirstError}
+		if s.Failed > 0 {
+			m["firstErrorUnixMs"], m["lastErrorUnixMs"] = s.FirstErrorAt, s.LastErrorAt
+		}
+		metrics[key] = m
+		if !strings.HasPrefix(key, "0/") && s.Failed > 0 {
 			passed = false
 		}
 	}
@@ -548,10 +720,28 @@ func main() {
 			passed = false
 		}
 	}
-	if *fault && (len(parkOwners["0"]) < 2 || reconnects.Load() == 0 || len(finalOwners) != 1 || finalOwners[""] != 0) {
+	if *fault && (len(parkOwners["0"]) != 3 || parkOwners["0"][stoppedOwner] == 0 || reconnects.Load() == 0 || len(finalOwners) != 2 || finalOwners[stoppedOwner] != 0 || finalOwners[""] != 0 || finalActivePark != int64(group["park"])) {
 		passed = false
 	}
 	report := map[string]any{"run": runID, "passed": passed, "users": *n, "httpConnectionLimit": *connections, "mix": group, "confirmedDistinct": coverage, "metrics": metrics, "lastUserConfirmedMs": lastConfirmation, "upstreams": nodes, "roomOwners": parkOwners, "finalParkOwners": finalOwners, "peakParkSockets": peakSockets.Load(), "rejoined": reconnects.Load(), "ramp": ramp.String(), "writeSpread": writeSpread.String(), "holdPerPhase": hold.String(), "nodeFailure": *fault, "duration": time.Since(start).String()}
+	if *probes {
+		report["ringProbes"] = rings
+		for i, phase := range rings {
+			if (i == 0 || *fault) && len(phase) != 2 {
+				passed = false
+			}
+			for _, sample := range phase {
+				if sample.Error != "" {
+					passed = false
+				}
+			}
+		}
+		report["passed"] = passed
+	}
+	report["finalLiveParkSockets"] = finalActivePark
+	report["stoppedParkOwner"] = stoppedOwner
+	report["incomingPath"] = incomingPath
+	report["independentForegroundPolling"] = true
 	b, _ := json.MarshalIndent(report, "", "  ")
 	if e = os.WriteFile(filepath.Join(*dir, "result.json"), b, 0600); e != nil {
 		panic(e)
