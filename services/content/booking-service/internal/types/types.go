@@ -172,7 +172,7 @@ type ChatListResp struct {
 
 type ChatMessageListReq struct {
 	BeforeId int64  `form:"beforeId,optional"`
-	AfterId  int64  `form:"afterId,optional"`
+	AfterId  *int64 `form:"afterId,optional"`
 	Id       string `path:"id"`
 	Page     int    `form:"page,default=1"`
 	Size     int    `form:"size,default=50"`

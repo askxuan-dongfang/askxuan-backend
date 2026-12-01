@@ -71,7 +71,10 @@ func main() {
 	}
 
 	// 构建反向代理 Handler
-	proxyHandler := proxy.New(c.Upstreams, disc)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 128
+	transport.MaxIdleConns = 512
+	proxyHandler := proxy.New(c.Upstreams, disc, transport)
 
 	// 本地健康检查直接在 gateway 返回，避免依赖下游服务或反代配置。
 	mux := http.NewServeMux()
@@ -109,7 +112,7 @@ func main() {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
-	security := &middleware.SecurityClient{AuthURL: internalURL(authTarget), AuditURL: internalURL(auditTarget), Secret: c.Auth.AccessSecret, Client: &http.Client{Timeout: timeout}}
+	security := &middleware.SecurityClient{AuthURL: internalURL(authTarget), AuditURL: internalURL(auditTarget), Secret: c.Auth.AccessSecret, Client: &http.Client{Timeout: timeout, Transport: transport}}
 	handler = middleware.AuthWithOptions(c.Auth.AccessSecret, c.NoAuthPaths, middleware.AuthOptions{ValidateAccess: security.ValidateAccess, Recorder: security, RecheckInterval: 3 * time.Second, SessionChecks: []func(context.Context, *common.CustomClaims) error{func(ctx context.Context, claims *common.CustomClaims) error {
 		err := identity.CheckSession(ctx, sessionRedis, claims.SessionID, identity.SessionDomain(claims.UserType, claims.Roles), claims.UserId)
 		if err == nil {

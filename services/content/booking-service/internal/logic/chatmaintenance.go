@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/askxuan/booking-service/internal/svc"
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
 	"os"
 	"path/filepath"
 	"time"
@@ -15,10 +16,16 @@ func StartChatMaintenance(ctx context.Context, s *svc.ServiceContext) {
 	go func() {
 		timer := time.NewTicker(time.Hour)
 		defer timer.Stop()
+		calls := time.NewTicker(30 * time.Second)
+		defer calls.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-calls.C:
+				if err := expireChatCalls(ctx, s); err != nil {
+					logx.Errorf("expire chat calls: %v", err)
+				}
 			case <-timer.C:
 				cleanChatTemporaryData(ctx, s)
 			}

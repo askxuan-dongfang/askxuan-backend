@@ -46,13 +46,14 @@ type peer struct {
 }
 
 type room struct {
-	origins []string
-	mu      sync.Mutex
-	players map[string]*peer
-	seats   [30]string
-	serial  uint64
-	id      string
-	publish func(string, int, []byte)
+	origins     []string
+	mu          sync.Mutex
+	players     map[string]*peer
+	seats       [30]string
+	serial      uint64
+	id          string
+	publish     func(string, int, []byte)
+	movePending bool
 }
 
 func newRoom() *room { return &room{players: make(map[string]*peer)} }
@@ -150,7 +151,10 @@ func (r *room) serve(w http.ResponseWriter, req *http.Request, joined func()) {
 func (p *peer) write(ctx context.Context) {
 	defer p.cancel()
 	defer p.conn.CloseNow()
-	ping := time.NewTicker(20 * time.Second)
+	const heartbeat = 20 * time.Second
+	ping := time.NewTicker(heartbeat)
+	var lastState []byte
+	var lastSent time.Time
 	defer ping.Stop()
 	for {
 		var payload []byte
@@ -158,6 +162,7 @@ func (p *peer) write(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case payload = <-p.states:
+			lastState, lastSent = payload, time.Now()
 		case payload = <-p.errors:
 		case <-ping.C:
 			pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -166,7 +171,12 @@ func (p *peer) write(ctx context.Context) {
 			if err != nil {
 				return
 			}
-			continue
+			if lastState == nil || time.Since(lastSent) < heartbeat/2 {
+				continue
+			}
+			// Browsers cannot observe WebSocket control pings. Repeat the latest state in idle rooms.
+			payload = lastState
+			lastSent = time.Now()
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		err := p.conn.Write(writeCtx, websocket.MessageText, payload)
@@ -196,12 +206,13 @@ func (r *room) join(c *websocket.Conn, cancel context.CancelFunc, now time.Time)
 	}
 	r.players[p.ID] = p
 	welcome, _ := json.Marshal(struct {
-		Type     string   `json:"type"`
-		ID       string   `json:"id"`
-		Players  []player `json:"players"`
-		Capacity int      `json:"capacity"`
-		RoomID   string   `json:"roomId,omitempty"`
-	}{"welcome", p.ID, r.snapshotLocked(), capacity, r.id})
+		Type      string   `json:"type"`
+		ID        string   `json:"id"`
+		Players   []player `json:"players"`
+		Capacity  int      `json:"capacity"`
+		RoomID    string   `json:"roomId,omitempty"`
+		Heartbeat bool     `json:"heartbeat"`
+	}{"welcome", p.ID, r.snapshotLocked(), capacity, r.id, true})
 	r.broadcastLocked()
 	return p, welcome, nil
 }
@@ -364,6 +375,21 @@ func (r *room) command(id string, data []byte, now time.Time) error {
 		p.OfferingHall = nil
 	default:
 		return errors.New("不支持这个操作")
+	}
+	if cmd.Type == "move" {
+		// Movement needs the latest position of every visitor, once per frame for the whole room.
+		if !r.movePending {
+			r.movePending = true
+			time.AfterFunc(80*time.Millisecond, func() {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				r.movePending = false
+				if len(r.players) > 0 {
+					r.broadcastLocked()
+				}
+			})
+		}
+		return nil
 	}
 	r.broadcastLocked()
 	return nil

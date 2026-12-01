@@ -20,7 +20,7 @@ type targetAddrKey struct{}
 //  1. 配置了 ServiceName 且 discovery 找到实例 → 用动态发现的实例（轮询）
 //  2. 配置了 Target（静态地址） → 直接用 Target
 //  3. 都没有 → 返回 502
-func New(upstreams []config.Upstream, disc *discovery.Discovery) http.Handler {
+func New(upstreams []config.Upstream, disc *discovery.Discovery, transport http.RoundTripper) http.Handler {
 	// 构建前缀匹配表，按前缀长度降序排列以保证最长前缀优先匹配
 	routes := make([]route, 0, len(upstreams))
 	for _, u := range upstreams {
@@ -34,6 +34,7 @@ func New(upstreams []config.Upstream, disc *discovery.Discovery) http.Handler {
 
 	// 共用一个 ReverseProxy，目标地址在 Director 中通过 context 动态设置
 	proxy := &httputil.ReverseProxy{
+		Transport: transport,
 		Director: func(r *http.Request) {
 			addr, _ := r.Context().Value(targetAddrKey{}).(string)
 			r.URL.Scheme = "http"

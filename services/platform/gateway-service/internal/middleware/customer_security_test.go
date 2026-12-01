@@ -202,7 +202,7 @@ func TestRealProxyClosesEstablishedSSEOnConsumerRevocation(t *testing.T) {
 	}))
 	defer upstream.Close()
 	security := &SecurityClient{AuthURL: authority.URL}
-	gateway := httptest.NewServer(AuthWithOptions("consumer-proxy-test", nil, AuthOptions{ValidateAccess: security.ValidateAccess, RecheckInterval: 10 * time.Millisecond})(proxy.New([]config.Upstream{{Prefix: "/api/v1/ai", Target: strings.TrimPrefix(upstream.URL, "http://")}}, nil)))
+	gateway := httptest.NewServer(AuthWithOptions("consumer-proxy-test", nil, AuthOptions{ValidateAccess: security.ValidateAccess, RecheckInterval: 10 * time.Millisecond})(proxy.New([]config.Upstream{{Prefix: "/api/v1/ai", Target: strings.TrimPrefix(upstream.URL, "http://")}}, nil, http.DefaultTransport)))
 	defer gateway.Close()
 	token, _ := common.GenAccessToken("consumer-proxy-test", common.TokenInfo{UserId: 7, UserType: "user", Roles: []string{"customer"}, ClientID: "customer"}, 60)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

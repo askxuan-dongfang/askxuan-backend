@@ -233,3 +233,25 @@ func TestWebSocketTwoClientsAndOrigin(t *testing.T) {
 	_ = a.CloseNow()
 	readUntil(t, b, func(e event) bool { return e.Type == "state" && len(e.Players) == 1 && e.Players[0].ID == second.ID })
 }
+
+func TestRoomCombinesMovementIntoLatestSnapshot(t *testing.T) {
+	r := newRoom()
+	now := time.Now()
+	p := testPeer(t, r, now)
+	frames := make(chan []byte, 10)
+	r.publish = func(_ string, _ int, data []byte) { frames <- data }
+	for _, x := range []string{"0.05", "0.1", "0.15"} {
+		if err := r.command(p.ID, []byte(`{"type":"move","x":`+x+`,"z":5,"yaw":1}`), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case data := <-frames:
+		var snapshot struct{ Players []player }
+		if err := json.Unmarshal(data, &snapshot); err != nil || len(snapshot.Players) != 1 || snapshot.Players[0].X != 0.15 {
+			t.Fatalf("latest movement missing: %s", data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("movement was never published")
+	}
+}

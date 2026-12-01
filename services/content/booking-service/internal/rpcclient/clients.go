@@ -2,6 +2,10 @@ package rpcclient
 
 import (
 	"context"
+	"strconv"
+
+	"golang.org/x/sync/singleflight"
+	"google.golang.org/protobuf/proto"
 	"time"
 
 	masterrpc "github.com/askxuan/booking-service/rpc/master"
@@ -38,21 +42,40 @@ func (c *templeClient) GetBookingService(ctx context.Context, templeCode, servic
 }
 
 type masterClient struct {
-	client masterrpc.MasterBookingServiceClient
+	inflight singleflight.Group
+	client   masterrpc.MasterBookingServiceClient
 }
 
 func NewMasterClient(c zrpc.Client) MasterClient {
 	return &masterClient{client: masterrpc.NewMasterBookingServiceClient(c.Conn())}
 }
 func (c *masterClient) GetByCode(ctx context.Context, code string) (*masterrpc.BookingMaster, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return c.client.GetBookingMaster(ctx, &masterrpc.GetBookingMasterReq{MasterCode: code})
+	return c.lookup(ctx, "code:"+code, &masterrpc.GetBookingMasterReq{MasterCode: code})
 }
 func (c *masterClient) GetByID(ctx context.Context, id int64) (*masterrpc.BookingMaster, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return c.client.GetBookingMaster(ctx, &masterrpc.GetBookingMasterReq{MasterId: id})
+	return c.lookup(ctx, "id:"+strconv.FormatInt(id, 10), &masterrpc.GetBookingMasterReq{MasterId: id})
+}
+
+// Share only overlapping directory reads. Each new lookup still sees current eligibility.
+func (c *masterClient) lookup(ctx context.Context, key string, req *masterrpc.GetBookingMasterReq) (*masterrpc.BookingMaster, error) {
+	ch := c.inflight.DoChan(key, func() (any, error) {
+		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		return c.client.GetBookingMaster(call, req)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-ch:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		master := result.Val.(*masterrpc.BookingMaster)
+		if result.Shared {
+			return proto.Clone(master).(*masterrpc.BookingMaster), nil
+		}
+		return master, nil
+	}
 }
 
 type paymentClient struct {

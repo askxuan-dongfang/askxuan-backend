@@ -230,6 +230,7 @@ type MaterialListResp struct {
 }
 
 type DiyOrderCreateReq struct {
+	RequestId        string         `json:"requestId,optional"`
 	ExpectedBlessFee *float64       `json:"expectedBlessFee,optional"`
 	UserId           string         `json:"userId"`
 	DesignId         int64          `json:"designId"`
@@ -261,6 +262,7 @@ type DiyOrderAvailabilityResp struct {
 }
 
 type DiyDesignOrderCreateReq struct {
+	RequestId        string   `json:"requestId,optional"`
 	ExpectedBlessFee *float64 `json:"expectedBlessFee,optional"`
 	Id               int64    `path:"id"`
 	UserId           string   `json:"userId"`

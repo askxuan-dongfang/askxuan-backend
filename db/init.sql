@@ -1303,6 +1303,14 @@ CREATE TABLE IF NOT EXISTS `diy_order` (
 INSERT INTO `diy_order` (`order_no`,`user_id`,`design_id`,`material_fee`,`bless_fee`,`total_fee`,`status`,`address_id`,`create_time`) VALUES
 ('DIY20260630001','1',1,348.00,168.00,516.00,'awaiting_blessing',1,'2026-06-30 10:00:00');
 
+CREATE TABLE IF NOT EXISTS askxuan_diy.diy_checkout_request (
+  user_id VARCHAR(64) NOT NULL,
+  request_id VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+  response JSON DEFAULT NULL,
+  PRIMARY KEY (user_id, request_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS `diy_order_item` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `order_id` BIGINT NOT NULL COMMENT 'DIY订单ID',

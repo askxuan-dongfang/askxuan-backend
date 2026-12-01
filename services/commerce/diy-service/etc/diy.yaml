@@ -8,7 +8,7 @@ Etcd:
     - localhost:2379
   Key: diy.service
 
-DataSource: "diy_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_diy?charset=utf8mb4&parseTime=true&loc=Local"
+DataSource: "diy_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_diy?charset=utf8mb4&interpolateParams=true&parseTime=true&loc=Local"
 
 Redis:
   Host: localhost:6379

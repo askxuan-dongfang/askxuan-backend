@@ -18,7 +18,7 @@ Telemetry:
 
 # MySQL 数据源
 MySQL:
-  DataSource: "auth_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_auth?charset=utf8mb4&parseTime=true&loc=Local"
+  DataSource: "auth_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_auth?charset=utf8mb4&interpolateParams=true&parseTime=true&loc=Local"
 
 # Redis（存 JWT 黑名单）
 Redis:

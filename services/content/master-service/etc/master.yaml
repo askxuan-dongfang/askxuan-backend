@@ -17,7 +17,7 @@ Telemetry:
 # MySQL 数据源（master 表在 askxuan 库；master_credential/master_schedule/master_audit 在 askxuan_master 库；
 # blessing_task 在 askxuan_diy 库，通过 fully-qualified 表名跨库访问）
 MySQL:
-  DataSource: "master_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_master?charset=utf8mb4&parseTime=true&loc=Local"
+  DataSource: "master_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_master?charset=utf8mb4&interpolateParams=true&parseTime=true&loc=Local"
 
 # JWT 签名密钥
 AuthSecret: "askxuan-access-secret-change-in-prod"

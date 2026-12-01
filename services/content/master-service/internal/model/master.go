@@ -97,7 +97,24 @@ type Master struct {
 }
 
 // MasterModel 法师模型接口
+type BookingMaster struct {
+	Id                     int64   `db:"id"`
+	Code                   string  `db:"code"`
+	DharmaName             string  `db:"dharma_name"`
+	TempleCode             string  `db:"temple_code"`
+	TempleName             string  `db:"temple_name"`
+	ParentAllowed          bool    `db:"parent_allowed"`
+	AuthStatus             string  `db:"auth_status"`
+	ShelfStatus            string  `db:"shelf_status"`
+	PlatformStatus         string  `db:"platform_status"`
+	ConsultEnabled         bool    `db:"consult_enabled"`
+	ConsultFee             float64 `db:"consult_fee"`
+	ConsultValidHours      int32   `db:"consult_valid_hours"`
+	ConsultResponseMinutes int32   `db:"consult_response_minutes"`
+}
+
 type MasterModel interface {
+	FindBookingMaster(ctx context.Context, code string, id int64) (*BookingMaster, error)
 	FindOne(ctx context.Context, id int64) (*Master, error)
 	FindByCode(ctx context.Context, code string) (*Master, error)
 	// FindList 寺院查询本寺院法师列表（按 templeCode + shelfStatus 筛选）
@@ -139,6 +156,23 @@ type masterModel struct {
 // NewMasterModel 构造法师模型
 func NewMasterModel(conn sqlx.SqlConn) MasterModel {
 	return &masterModel{conn: conn, table: "master"}
+}
+
+// Booking and chat need the current parent status, but never directory tags or region labels.
+func (m *masterModel) FindBookingMaster(ctx context.Context, code string, id int64) (*BookingMaster, error) {
+	where, value := "m.id=?", any(id)
+	if code != "" {
+		where, value = "m.code=?", code
+	}
+	query := `SELECT m.id,m.code,m.dharma_name,m.temple_code,COALESCE(t.name,'') AS temple_name,
+		(m.temple_code='' OR COALESCE(t.auth_status='certified' AND t.platform_status='normal',0)) AS parent_allowed,
+		m.auth_status,m.shelf_status,m.platform_status,m.consult_enabled,m.consult_fee,m.consult_valid_hours,m.consult_response_minutes
+		FROM master m LEFT JOIN askxuan_temple.temple t ON t.code=m.temple_code WHERE ` + where
+	var row BookingMaster
+	if err := m.conn.QueryRowCtx(ctx, &row, query, value); err != nil {
+		return nil, err
+	}
+	return &row, nil
 }
 
 func (m *masterModel) FindOne(ctx context.Context, id int64) (*Master, error) {

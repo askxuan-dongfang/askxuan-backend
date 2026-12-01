@@ -2,9 +2,11 @@ package logic
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/askxuan/common"
 	"github.com/askxuan/diy-service/internal/model"
@@ -80,28 +82,10 @@ func NewDiyOrderCreateLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Di
 }
 
 func (l *DiyOrderCreateLogic) Create(req *types.DiyOrderCreateReq) (*types.DiyOrderCreateResp, error) {
-	if req.UserId == "" || req.DesignId == 0 || req.AddressId == 0 || len(req.Items) == 0 {
+	if len(req.Items) == 0 {
 		return nil, common.ErrParam
 	}
-	design, err := l.svcCtx.DiyDesignModel.FindOne(l.ctx, req.DesignId)
-	if err != nil {
-		if errors.Is(err, sqlx.ErrNotFound) {
-			return nil, ErrDesignNotFound
-		}
-		return nil, common.ErrSystem
-	}
-	if design.UserId != req.UserId {
-		return nil, common.ErrForbidden
-	}
-	result, err := model.CreatePricedOrder(l.ctx, l.svcCtx.DB, l.svcCtx.DiyOrderModel, l.svcCtx.DiyOrderItemModel, model.PricedOrderInput{
-		UserId: req.UserId, Design: design, Items: toPricedInputs(req.Items), BlessServiceCode: req.BlessServiceCode,
-		ExpectedBlessFee: req.ExpectedBlessFee,
-		AddressId:        req.AddressId, Source: "custom",
-	})
-	if err != nil {
-		return nil, mapPricingError(err)
-	}
-	return toOrderCreateResp(result), nil
+	return checkout(l.ctx, l.svcCtx, req, "custom")
 }
 
 // DiyDesignOrderCreateLogic 从设计广场作品直接创建DIY订单
@@ -116,40 +100,80 @@ func NewDiyDesignOrderCreateLogic(ctx context.Context, svcCtx *svc.ServiceContex
 }
 
 func (l *DiyDesignOrderCreateLogic) Create(req *types.DiyDesignOrderCreateReq) (*types.DiyOrderCreateResp, error) {
-	if req.Id == 0 || req.UserId == "" || req.AddressId == 0 {
+	return checkout(l.ctx, l.svcCtx, &types.DiyOrderCreateReq{RequestId: req.RequestId, UserId: req.UserId, DesignId: req.Id, AddressId: req.AddressId, BlessServiceCode: req.BlessServiceCode, ExpectedBlessFee: req.ExpectedBlessFee}, "design_square")
+}
+
+var checkoutRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,80}$`)
+
+func checkout(ctx context.Context, s *svc.ServiceContext, req *types.DiyOrderCreateReq, source string) (result *types.DiyOrderCreateResp, err error) {
+	if req.UserId == "" || req.DesignId <= 0 || req.AddressId <= 0 || (req.RequestId != "" && !checkoutRequestID.MatchString(req.RequestId)) {
 		return nil, common.ErrParam
 	}
-
-	design, err := l.svcCtx.DiyDesignModel.FindOne(l.ctx, req.Id)
-	if err != nil {
-		if err == sqlx.ErrNotFound {
-			return nil, ErrDesignNotFound
+	err = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		if req.RequestId != "" {
+			payload, e := json.Marshal(req)
+			if e != nil {
+				return common.ErrParam
+			}
+			digest := fmt.Sprintf("%x", sha256.Sum256(append([]byte(source), payload...)))
+			// The request lock survives across application instances and rolls back with the stock.
+			if _, e = tx.ExecCtx(ctx, `INSERT INTO diy_checkout_request(user_id,request_id,request_hash) VALUES(?,?,?) ON DUPLICATE KEY UPDATE request_id=request_id`, req.UserId, req.RequestId, digest); e != nil {
+				return e
+			}
+			var saved struct {
+				Hash     string `db:"request_hash"`
+				Response string `db:"response"`
+			}
+			if e = tx.QueryRowCtx(ctx, &saved, `SELECT request_hash,COALESCE(response,'') response FROM diy_checkout_request WHERE user_id=? AND request_id=? FOR UPDATE`, req.UserId, req.RequestId); e != nil {
+				return e
+			}
+			if saved.Hash != digest {
+				return common.NewBizError(40919, "该下单请求已用于其他结算内容")
+			}
+			if saved.Response != "" {
+				return json.Unmarshal([]byte(saved.Response), &result)
+			}
 		}
-		l.Errorf("查询DIY设计失败: %v", err)
-		return nil, common.ErrSystem
-	}
-	published, _, publicationErr := model.PublishedDesign(l.ctx, l.svcCtx.DB, design)
-	if publicationErr != nil {
-		return nil, model.ErrPublicationUnavailable
-	}
-	design = published
-
-	items, err := parseDesignOrderItems(design.DesignData)
-	if err != nil || len(items) == 0 {
-		l.Errorf("解析DIY设计材料失败: designId=%d err=%v", design.Id, err)
-		return nil, common.ErrParam
-	}
-
-	result, err := model.CreatePricedOrder(l.ctx, l.svcCtx.DB, l.svcCtx.DiyOrderModel, l.svcCtx.DiyOrderItemModel, model.PricedOrderInput{
-		UserId: req.UserId, Design: design, Items: toPricedInputs(items), BlessServiceCode: req.BlessServiceCode,
-		ExpectedBlessFee: req.ExpectedBlessFee,
-		AddressId:        req.AddressId, Source: "design_square",
+		db := sqlx.NewSqlConnFromSession(tx)
+		design, e := model.NewDiyDesignModel(db).FindOne(ctx, req.DesignId)
+		if errors.Is(e, sqlx.ErrNotFound) {
+			return ErrDesignNotFound
+		}
+		if e != nil {
+			return e
+		}
+		items := req.Items
+		if source == "design_square" {
+			design, _, e = model.PublishedDesign(ctx, db, design)
+			if e != nil {
+				return model.ErrPublicationUnavailable
+			}
+			items, e = parseDesignOrderItems(design.DesignData)
+			if e != nil || len(items) == 0 {
+				return common.ErrParam
+			}
+		} else if design.UserId != req.UserId {
+			return common.ErrForbidden
+		}
+		order, e := model.CreatePricedOrderInSession(ctx, tx, s.DiyOrderModel, s.DiyOrderItemModel, model.PricedOrderInput{UserId: req.UserId, Design: design, Items: toPricedInputs(items), BlessServiceCode: req.BlessServiceCode, ExpectedBlessFee: req.ExpectedBlessFee, AddressId: req.AddressId, Source: source})
+		if e != nil {
+			return mapPricingError(e)
+		}
+		result = toOrderCreateResp(order)
+		if req.RequestId != "" {
+			response, e := json.Marshal(result)
+			if e != nil {
+				return e
+			}
+			_, e = tx.ExecCtx(ctx, `UPDATE diy_checkout_request SET response=? WHERE user_id=? AND request_id=?`, string(response), req.UserId, req.RequestId)
+			return e
+		}
+		return nil
 	})
 	if err != nil {
-		l.Errorf("设计广场下单失败 designId=%d: %v", design.Id, err)
-		return nil, mapPricingError(err)
+		return nil, err
 	}
-	return toOrderCreateResp(result), nil
+	return result, nil
 }
 
 func toPricedInputs(items []types.DiyOrderItem) []model.PricedOrderItemInput {

@@ -35,19 +35,24 @@ func CheckSession(ctx context.Context, r *redis.Redis, sid, domain string, id in
 	if sid == "" {
 		return ErrSessionInvalid
 	}
-	b, e := r.GetCtx(ctx, "identity:session:"+sid)
-	if e != nil {
-		return e
+	var session, epoch *redis.StringCmd
+	err := r.PipelinedCtx(ctx, func(pipe redis.Pipeliner) error {
+		session = pipe.Get(ctx, "identity:session:"+sid)
+		epoch = pipe.Get(ctx, EpochKey(domain, id))
+		return nil
+	})
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return err
+	}
+	// A missing epoch is the initial revision. Keep a Redis failure distinct from it.
+	if err := epoch.Err(); err != nil && !errors.Is(err, redis.Nil) {
+		return err
+	}
+	if err := session.Err(); err != nil && !errors.Is(err, redis.Nil) {
+		return err
 	}
 	var s Session
-	if json.Unmarshal([]byte(b), &s) != nil || s.Domain != domain || s.UserID != id {
-		return ErrSessionInvalid
-	}
-	epoch, e := r.GetCtx(ctx, EpochKey(domain, id))
-	if e != nil {
-		return e
-	}
-	if epoch != s.Epoch {
+	if json.Unmarshal([]byte(session.Val()), &s) != nil || s.Domain != domain || s.UserID != id || s.Epoch != epoch.Val() {
 		return ErrSessionInvalid
 	}
 	return nil

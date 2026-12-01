@@ -43,7 +43,7 @@ type BookingChatConversation struct {
 }
 
 type BookingChatModel interface {
-	MessagesCursor(context.Context, string, int64, int64, int) ([]*BookingChatMessage, bool, error)
+	MessagesCursor(context.Context, string, int64, *int64, int) ([]*BookingChatMessage, bool, error)
 	ReadCursor(context.Context, string, string) (int64, error)
 	MarkRead(context.Context, string, string, int64) (int64, error)
 	Unread(context.Context, string, string) (int64, error)
@@ -168,7 +168,7 @@ func (m *defaultBookingChatModel) ListConversations(ctx context.Context, userId,
 }
 
 // Stable keyset pagination avoids skipped/duplicated rows when new messages arrive.
-func (m *defaultBookingChatModel) MessagesCursor(ctx context.Context, id string, before, after int64, size int) ([]*BookingChatMessage, bool, error) {
+func (m *defaultBookingChatModel) MessagesCursor(ctx context.Context, id string, before int64, after *int64, size int) ([]*BookingChatMessage, bool, error) {
 	where := "booking_id=? AND status='sent'"
 	args := []interface{}{id}
 	order := "DESC"
@@ -176,9 +176,9 @@ func (m *defaultBookingChatModel) MessagesCursor(ctx context.Context, id string,
 		where += " AND id<?"
 		args = append(args, before)
 	}
-	if after > 0 {
+	if after != nil {
 		where += " AND id>?"
-		args = append(args, after)
+		args = append(args, *after)
 		order = "ASC"
 	}
 	args = append(args, size+1)

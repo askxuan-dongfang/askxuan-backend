@@ -1,0 +1,71 @@
+name: askxuan-capacity
+x-node: &node
+  image: ubuntu:24.04
+  command: ["/bin/bash", "/drill/node.sh"]
+  init: true
+  environment:
+    AUTH_REDIS_HOST: cache:6379
+    AUTH_REDIS_PASSWORD: capacity-local-only
+    QUIET_LISTEN: 0.0.0.0:8096
+    QUIET_PUBLIC_ORIGINS: https://localhost:8446
+    QUIET_CSRF_KEY: capacity-isolated-shared-csrf-key
+    QUIET_MYSQL_ADDR: db:3306
+    QUIET_MYSQL_PASSWORD: capacity-local-only
+    QUIET_REDIS_ADDR: cache:6379
+    QUIET_REDIS_PASSWORD: capacity-local-only
+    QUIET_REDIS_PREFIX: "quiet-park-capacity:"
+    CHAT_TURN_URLS: ${CAPACITY_TURN_URLS:-}
+    CHAT_TURN_SECRET: ${CAPACITY_TURN_SECRET:-}
+    GOMAXPROCS: "6"
+  volumes:
+    - .:/drill:ro
+    - ${CAPACITY_BUILD_DIR:?set CAPACITY_BUILD_DIR}/bin:/bin-capacity:ro
+    - ${CAPACITY_BUILD_DIR:?set CAPACITY_BUILD_DIR}/conf:/conf:ro
+  ulimits:
+    nofile: {soft: 65536, hard: 65536}
+  logging:
+    options: {max-size: "8m", max-file: "2"}
+services:
+  db:
+    image: ${CAPACITY_MYSQL_IMAGE:-mysql:8.0.37}
+    environment: {MYSQL_DATABASE: askxuan, MYSQL_ROOT_PASSWORD: capacity-local-only, MYSQL_INITDB_SKIP_TZINFO: "1"}
+    command: ["--max-connections=600"]
+    networks: [default, loopback]
+    ports: ["127.0.0.1::3306"]
+    volumes:
+      - data:/var/lib/mysql
+      - ../../../db/init.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+  cache:
+    image: ${CAPACITY_REDIS_IMAGE:-redis:7-alpine}
+    command: ["redis-server", "--requirepass", "capacity-local-only"]
+  queue:
+    image: rabbitmq:3.13-alpine
+    environment: {RABBITMQ_DEFAULT_USER: capacity, RABBITMQ_DEFAULT_PASS: capacity-local-only}
+  blue: *node
+  green: *node
+  driver:
+    image: ubuntu:24.04
+    profiles: [drill]
+    network_mode: service:edge
+    entrypoint: [/results/bin/load-linux]
+    volumes:
+      - ${CAPACITY_BUILD_DIR:?set CAPACITY_BUILD_DIR}:/results
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+  edge:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../../deploy/nginx/ha:/etc/nginx/capacity:ro
+    depends_on: [blue, green]
+    networks: [default, loopback]
+    ports: ["127.0.0.1:18586:8080"]
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+volumes:
+  data:
+    name: ${CAPACITY_DATA_VOLUME:-askxuan-capacity_data}
+networks:
+  default:
+    internal: true
+  loopback: {}

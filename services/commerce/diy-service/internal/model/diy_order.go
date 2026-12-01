@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
@@ -132,7 +133,11 @@ func (m *defaultDiyOrderModel) Insert(ctx context.Context, data *DiyOrder) (*Diy
 
 func (m *defaultDiyOrderModel) InsertSession(ctx context.Context, session sqlx.Session, data *DiyOrder) (*DiyOrder, error) {
 	if data.OrderNo == "" {
-		data.OrderNo = "DIY" + time.Now().Format("20060102") + fmt.Sprintf("%06d", time.Now().UnixNano()%1000000)
+		var suffix [10]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, err
+		}
+		data.OrderNo = fmt.Sprintf("DIY%s%x", time.Now().Format("20060102"), suffix)
 	}
 	if data.Status == "" {
 		data.Status = DiyStatusPendingReview

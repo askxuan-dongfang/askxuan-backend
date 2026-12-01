@@ -226,14 +226,14 @@ func ChatIncomingCall(ctx context.Context, s *svc.ServiceContext) (map[string]an
 		}
 		identity = "u_" + user
 	}
-	if err := expireChatCalls(ctx, s); err != nil {
-		return nil, common.ErrSystem
-	}
 	var calls []ChatCall
-	if err := s.DB.QueryRowsCtx(ctx, &calls, "SELECT "+callColumns+" FROM chat_call WHERE callee_id=? AND active_key IS NOT NULL AND state='ringing' ORDER BY created_at LIMIT 1", identity); err != nil {
+	if err := s.DB.QueryRowsCtx(ctx, &calls, "SELECT "+callColumns+" FROM chat_call WHERE callee_id=? AND state='ringing' AND created_at>=NOW()-INTERVAL 60 SECOND AND active_key IS NOT NULL ORDER BY created_at LIMIT 1", identity); err != nil {
 		return nil, common.ErrSystem
 	}
 	if len(calls) == 0 {
+		if os.Getenv("CHAT_TURN_URLS") == "" || os.Getenv("CHAT_TURN_SECRET") == "" {
+			return map[string]any{"call": nil, "pollAfterMs": 30000}, nil
+		}
 		return map[string]any{"call": nil}, nil
 	}
 	return map[string]any{"call": calls[0]}, nil

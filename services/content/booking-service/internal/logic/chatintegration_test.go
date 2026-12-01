@@ -215,6 +215,11 @@ func TestChatIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		zero := int64(0)
+		firstPage, err := NewChatMessageListLogic(master, s).List(&types.ChatMessageListReq{Id: "TEST-HISTORY", AfterId: &zero, Size: 50})
+		if err != nil || len(firstPage.List) != 50 || !firstPage.HasMore || firstPage.List[0].Id >= newest.List[0].Id {
+			t.Fatal("an empty previously-synced chat must start catch-up at the oldest message", err)
+		}
 		older, err := NewChatMessageListLogic(master, s).List(&types.ChatMessageListReq{Id: "TEST-HISTORY", BeforeId: newest.List[0].Id, Size: 50})
 		if err != nil || len(older.List) != 50 || older.List[len(older.List)-1].Id >= newest.List[0].Id {
 			t.Fatal("history cursor overlaps")
@@ -228,7 +233,7 @@ func TestChatIntegration(t *testing.T) {
 		if unread != 1 || read != last {
 			t.Fatalf("cursor regressed read=%d unread=%d", read, unread)
 		}
-		after, err := NewChatMessageListLogic(master, s).List(&types.ChatMessageListReq{Id: "TEST-HISTORY", AfterId: last, Size: 50})
+		after, err := NewChatMessageListLogic(master, s).List(&types.ChatMessageListReq{Id: "TEST-HISTORY", AfterId: &last, Size: 50})
 		if err != nil || len(after.List) != 1 {
 			t.Fatal("incremental sync incorrect")
 		}
@@ -242,8 +247,18 @@ func TestChatIntegration(t *testing.T) {
 		}
 	})
 	t.Run("call lifecycle enforces participants and expires stale sessions", func(t *testing.T) {
+		t.Setenv("CHAT_TURN_SECRET", "")
+		t.Setenv("CHAT_TURN_URLS", "")
+		idle, err := ChatIncomingCall(master, s)
+		if err != nil || idle["call"] != nil || idle["pollAfterMs"] != 30000 {
+			t.Fatal("idle poll on a deployment with calling disabled", idle, err)
+		}
 		t.Setenv("CHAT_TURN_SECRET", "isolated-test-secret")
 		t.Setenv("CHAT_TURN_URLS", "turn:127.0.0.1:3478")
+		idle, err = ChatIncomingCall(master, s)
+		if err != nil || idle["pollAfterMs"] != nil {
+			t.Fatal("enabled calls must keep the normal polling cadence", idle, err)
+		}
 		id := uuid.NewString()
 		req := &ChatCallReq{Id: "TEST-CALL", Action: "start", Kind: "video", SDP: "v=0\r\nisolated-offer", ClientID: id}
 		if _, err := ChatCallAction(customer, s, req); err != nil {
@@ -251,6 +266,10 @@ func TestChatIntegration(t *testing.T) {
 		}
 		if _, err := ChatCallAction(customer, s, req); err != nil {
 			t.Fatal("call retry was not idempotent", err)
+		}
+		ringing, err := ChatIncomingCall(master, s)
+		if err != nil || ringing["call"] == nil || ringing["pollAfterMs"] != nil {
+			t.Fatal("callee missed the ringing invitation", ringing, err)
 		}
 		req.ClientID = uuid.NewString()
 		if _, err := ChatCallAction(customer, s, req); err == nil {

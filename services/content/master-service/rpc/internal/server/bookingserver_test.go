@@ -12,19 +12,12 @@ import (
 
 type parentGateMasterModel struct {
 	model.MasterModel
-	data   *model.Master
-	parent bool
-	err    error
+	data *model.BookingMaster
+	err  error
 }
 
-func (m *parentGateMasterModel) FindByCode(context.Context, string) (*model.Master, error) {
-	return m.data, nil
-}
-func (m *parentGateMasterModel) ParentAllowsNewBusiness(context.Context, string) (bool, error) {
-	return m.parent, m.err
-}
-func (m *parentGateMasterModel) FindTempleNameByCode(context.Context, string) (string, error) {
-	return "Parent", nil
+func (m *parentGateMasterModel) FindBookingMaster(context.Context, string, int64) (*model.BookingMaster, error) {
+	return m.data, m.err
 }
 func TestBookingMasterUsesEffectiveParentEligibilityWithoutChangingSubject(t *testing.T) {
 	for _, tc := range []struct {
@@ -40,8 +33,8 @@ func TestBookingMasterUsesEffectiveParentEligibilityWithoutChangingSubject(t *te
 		{"dependency fails closed", false, "已认证", errors.New("db unavailable"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data := &model.Master{Id: 42, Code: "M42", DharmaName: "Master", TempleCode: "T42", PlatformStatus: "normal", ShelfStatus: "on_shelf", AuthStatus: tc.auth}
-			server := NewMasterBookingServer(&svc.ServiceContext{MasterModel: &parentGateMasterModel{data: data, parent: tc.parent, err: tc.err}})
+			data := &model.BookingMaster{ParentAllowed: tc.parent, TempleName: "Parent", Id: 42, Code: "M42", DharmaName: "Master", TempleCode: "T42", PlatformStatus: "normal", ShelfStatus: "on_shelf", AuthStatus: tc.auth}
+			server := NewMasterBookingServer(&svc.ServiceContext{MasterModel: &parentGateMasterModel{data: data, err: tc.err}})
 			out, err := server.GetBookingMaster(context.Background(), &master.GetBookingMasterReq{MasterCode: "M42"})
 			if tc.err != nil {
 				if err == nil {

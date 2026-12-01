@@ -88,107 +88,110 @@ type pricingSnapshot struct {
 }
 
 func CreatePricedOrder(ctx context.Context, conn sqlx.SqlConn, orderModel DiyOrderModel, itemModel DiyOrderItemModel, in PricedOrderInput) (result *PricedOrderResult, err error) {
+	err = conn.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		result, err = CreatePricedOrderInSession(ctx, tx, orderModel, itemModel, in)
+		return err
+	})
+	return result, err
+}
+
+func CreatePricedOrderInSession(ctx context.Context, session sqlx.Session, orderModel DiyOrderModel, itemModel DiyOrderItemModel, in PricedOrderInput) (*PricedOrderResult, error) {
 	if in.Design == nil || len(in.Items) == 0 {
 		return nil, ErrOrderPricingInvalid
 	}
+	if err := validateOrderDesign(ctx, session, &in); err != nil {
+		return nil, err
+	}
+	items := make([]*DiyOrderItem, 0, len(in.Items))
+	var materialFee, originalMaterialFee float64
+	for _, requested := range in.Items {
+		item, original, resolveErr := resolvePricedItem(ctx, session, requested)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		items = append(items, item)
+		materialFee = roundMoney(materialFee + item.UnitPrice*float64(item.Quantity))
+		originalMaterialFee = roundMoney(originalMaterialFee + original*float64(item.Quantity))
+	}
+	if originalMaterialFee == 0 && in.Design.TotalPrice > 0 {
+		originalMaterialFee = roundMoney(in.Design.TotalPrice)
+	}
 
-	err = conn.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
-		if err := validateOrderDesign(ctx, session, &in); err != nil {
-			return err
-		}
-		items := make([]*DiyOrderItem, 0, len(in.Items))
-		var materialFee, originalMaterialFee float64
-		for _, requested := range in.Items {
-			item, original, resolveErr := resolvePricedItem(ctx, session, requested)
-			if resolveErr != nil {
-				return resolveErr
-			}
-			items = append(items, item)
-			materialFee = roundMoney(materialFee + item.UnitPrice*float64(item.Quantity))
-			originalMaterialFee = roundMoney(originalMaterialFee + original*float64(item.Quantity))
-		}
-		if originalMaterialFee == 0 && in.Design.TotalPrice > 0 {
-			originalMaterialFee = roundMoney(in.Design.TotalPrice)
-		}
+	consecration, blessErr := resolveConsecration(ctx, session, in.BlessServiceCode)
+	if blessErr != nil {
+		return nil, blessErr
+	}
+	blessFee := 0.0
+	if consecration != nil {
+		blessFee = consecration.Price
+	}
+	if in.ExpectedBlessFee != nil && (math.IsNaN(*in.ExpectedBlessFee) || math.IsInf(*in.ExpectedBlessFee, 0) || math.Abs(*in.ExpectedBlessFee-blessFee) >= .005) {
+		return nil, ErrConsecrationPriceChanged
+	}
+	shareRate, shareErr := resolveCreatorShareRate(ctx, session, in.CreatorId)
+	if shareErr != nil {
+		return nil, shareErr
+	}
+	priceChanged := math.Abs(originalMaterialFee-materialFee) >= 0.005
+	totalFee := roundMoney(materialFee + blessFee)
 
-		consecration, blessErr := resolveConsecration(ctx, session, in.BlessServiceCode)
-		if blessErr != nil {
-			return blessErr
-		}
-		blessFee := 0.0
-		if consecration != nil {
-			blessFee = consecration.Price
-		}
-		if in.ExpectedBlessFee != nil && (math.IsNaN(*in.ExpectedBlessFee) || math.IsInf(*in.ExpectedBlessFee, 0) || math.Abs(*in.ExpectedBlessFee-blessFee) >= .005) {
-			return ErrConsecrationPriceChanged
-		}
-		shareRate, shareErr := resolveCreatorShareRate(ctx, session, in.CreatorId)
-		if shareErr != nil {
-			return shareErr
-		}
-		priceChanged := math.Abs(originalMaterialFee-materialFee) >= 0.005
-		totalFee := roundMoney(materialFee + blessFee)
-
-		snapshotDesign := *in.Design
-		snapshotDesign.BlessServiceCode = in.BlessServiceCode
-		designSnapshot, marshalErr := json.Marshal(struct {
-			DiyDesign
-			RewardPublicationId int64 `json:"rewardPublicationId,omitempty"`
-			RewardDesignId      int64 `json:"rewardDesignId,omitempty"`
-		}{snapshotDesign, in.RewardPublicationId, in.RewardDesignId})
-		if marshalErr != nil {
-			return marshalErr
-		}
-		priceSnapshot, marshalErr := json.Marshal(pricingSnapshot{
-			Consecration:        consecration,
-			OriginalMaterialFee: originalMaterialFee,
-			MaterialFee:         materialFee,
-			BlessFee:            blessFee,
-			TotalFee:            totalFee,
-			PriceChanged:        priceChanged,
-			CreatorShareRate:    shareRate,
-			Items:               items,
-		})
-		if marshalErr != nil {
-			return marshalErr
-		}
-
-		priceChangedValue := 0
-		if priceChanged {
-			priceChangedValue = 1
-		}
-		order, insertErr := orderModel.InsertSession(ctx, session, &DiyOrder{
-			UserId:              in.UserId,
-			DesignId:            in.Design.Id,
-			MaterialFee:         materialFee,
-			BlessFee:            blessFee,
-			TotalFee:            totalFee,
-			Status:              DiyStatusPendingReview,
-			AddressId:           in.AddressId,
-			Source:              in.Source,
-			CreatorId:           in.CreatorId,
-			CreatorShareRate:    shareRate,
-			OriginalMaterialFee: originalMaterialFee,
-			PriceChanged:        priceChangedValue,
-			DesignSnapshot:      string(designSnapshot),
-			PricingSnapshot:     string(priceSnapshot),
-		})
-		if insertErr != nil {
-			return insertErr
-		}
-		for _, item := range items {
-			item.OrderId = order.Id
-			if _, insertErr = itemModel.InsertSession(ctx, session, item); insertErr != nil {
-				return insertErr
-			}
-		}
-		if err := SnapshotReward(ctx, session, order); err != nil {
-			return err
-		}
-		result = &PricedOrderResult{Order: order, Items: items}
-		return nil
+	snapshotDesign := *in.Design
+	snapshotDesign.BlessServiceCode = in.BlessServiceCode
+	designSnapshot, marshalErr := json.Marshal(struct {
+		DiyDesign
+		RewardPublicationId int64 `json:"rewardPublicationId,omitempty"`
+		RewardDesignId      int64 `json:"rewardDesignId,omitempty"`
+	}{snapshotDesign, in.RewardPublicationId, in.RewardDesignId})
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	priceSnapshot, marshalErr := json.Marshal(pricingSnapshot{
+		Consecration:        consecration,
+		OriginalMaterialFee: originalMaterialFee,
+		MaterialFee:         materialFee,
+		BlessFee:            blessFee,
+		TotalFee:            totalFee,
+		PriceChanged:        priceChanged,
+		CreatorShareRate:    shareRate,
+		Items:               items,
 	})
-	return result, err
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+
+	priceChangedValue := 0
+	if priceChanged {
+		priceChangedValue = 1
+	}
+	order, insertErr := orderModel.InsertSession(ctx, session, &DiyOrder{
+		UserId:              in.UserId,
+		DesignId:            in.Design.Id,
+		MaterialFee:         materialFee,
+		BlessFee:            blessFee,
+		TotalFee:            totalFee,
+		Status:              DiyStatusPendingReview,
+		AddressId:           in.AddressId,
+		Source:              in.Source,
+		CreatorId:           in.CreatorId,
+		CreatorShareRate:    shareRate,
+		OriginalMaterialFee: originalMaterialFee,
+		PriceChanged:        priceChangedValue,
+		DesignSnapshot:      string(designSnapshot),
+		PricingSnapshot:     string(priceSnapshot),
+	})
+	if insertErr != nil {
+		return nil, insertErr
+	}
+	for _, item := range items {
+		item.OrderId = order.Id
+		if _, insertErr = itemModel.InsertSession(ctx, session, item); insertErr != nil {
+			return nil, insertErr
+		}
+	}
+	if err := SnapshotReward(ctx, session, order); err != nil {
+		return nil, err
+	}
+	return &PricedOrderResult{Order: order, Items: items}, nil
 }
 
 // CheckPricedOrderItems performs the same catalog/SKU/stock checks used at

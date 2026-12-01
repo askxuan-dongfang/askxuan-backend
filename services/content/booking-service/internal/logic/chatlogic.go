@@ -155,13 +155,13 @@ func (l *ChatMessageListLogic) List(req *types.ChatMessageListReq) (*types.ChatM
 		return nil, err
 	}
 	page, size := normalizeChatPage(req.Page, req.Size, 50)
-	if req.BeforeId < 0 || req.AfterId < 0 || (req.BeforeId > 0 && req.AfterId > 0) {
+	if req.BeforeId < 0 || (req.AfterId != nil && (*req.AfterId < 0 || req.BeforeId > 0)) {
 		return nil, common.ErrParamInvalid
 	}
 	var rows []*model.BookingChatMessage
 	var total int64
 	var more bool
-	if page > 1 && req.BeforeId == 0 && req.AfterId == 0 {
+	if page > 1 && req.BeforeId == 0 && req.AfterId == nil {
 		rows, total, err = l.svcCtx.ChatModel.ListMessages(l.ctx, entitlement.SourceID, page, size)
 		more = int64(page*size) < total
 	} else {
@@ -174,7 +174,11 @@ func (l *ChatMessageListLogic) List(req *types.ChatMessageListReq) (*types.ChatM
 	if err != nil {
 		return nil, common.ErrSystem
 	}
-	_, read, peerRead, err := chatReadState(l.ctx, l.svcCtx, entitlement.SourceID, participant.SenderID, participant.ReceiverID)
+	read, err := l.svcCtx.ChatModel.ReadCursor(l.ctx, entitlement.SourceID, participant.SenderID)
+	if err != nil {
+		return nil, common.ErrSystem
+	}
+	peerRead, err := l.svcCtx.ChatModel.ReadCursor(l.ctx, entitlement.SourceID, participant.ReceiverID)
 	if err != nil {
 		return nil, common.ErrSystem
 	}
