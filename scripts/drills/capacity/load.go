@@ -523,21 +523,22 @@ func blueParkOwner(ctx context.Context) (string, error) {
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"rooms", nil)
+	cfg, _ := websocket.NewConfig("ws://blue:8096/quiet-ws", "https://localhost:8446")
 	for _, cookie := range resp.Cookies() {
-		req.AddCookie(cookie)
+		cfg.Header.Add("Cookie", cookie.Name+"="+cookie.Value)
 	}
-	resp, err = client.Do(req)
+	conn, err := cfg.DialContext(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	var rooms []struct{ ID string }
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&rooms) != nil || len(rooms) == 0 {
-		return "", errors.New("blue node did not report its occupied rooms")
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var welcome struct{ Type, RoomID string }
+	if err = websocket.JSON.Receive(conn, &welcome); err != nil {
+		return "", err
 	}
-	parts := strings.SplitN(rooms[0].ID, "-", 3)
-	if len(parts) != 3 || parts[0] != "park" || parts[1] == "" {
+	parts := strings.SplitN(welcome.RoomID, "-", 3)
+	if welcome.Type != "welcome" || len(parts) != 3 || parts[0] != "park" || parts[1] == "" {
 		return "", errors.New("blue node returned an invalid room ID")
 	}
 	return parts[1], nil
@@ -577,6 +578,18 @@ func main() {
 	runID = fmt.Sprint(time.Now().UnixMilli())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var stoppedOwner string
+	var ownerErr error
+	if *fault {
+		preflight, finish := context.WithTimeout(ctx, 15*time.Second)
+		for {
+			stoppedOwner, ownerErr = blueParkOwner(preflight)
+			if ownerErr == nil || !sleep(preflight, 250*time.Millisecond) {
+				break
+			}
+		}
+		finish()
+	}
 	masterToken, e := common.GenAccessToken(secret, common.TokenInfo{UserId: 3, UserType: "admin", Roles: []string{"master"}, ClientID: "master", RoleID: 3, AuthzScope: adminpolicy.Scope("master"), SessionID: "capacity-master", MasterID: 1, TempleID: 1, TempleCode: "T001"}, 14400)
 	if e != nil {
 		panic(e)
@@ -642,12 +655,7 @@ func main() {
 	}
 	probePhase(1)
 	time.Sleep(*hold)
-	var stoppedOwner string
 	if *fault {
-		stoppedOwner, e = blueParkOwner(ctx)
-		if e != nil {
-			panic(e)
-		}
 		faultStarting.Store(true)
 		if e = os.WriteFile(filepath.Join(*dir, "cut-request"), []byte(runID), 0600); e != nil {
 			panic(e)
@@ -740,6 +748,9 @@ func main() {
 	}
 	report["finalLiveParkSockets"] = finalActivePark
 	report["stoppedParkOwner"] = stoppedOwner
+	if ownerErr != nil {
+		report["parkOwnerProbeError"] = ownerErr.Error()
+	}
 	report["incomingPath"] = incomingPath
 	report["independentForegroundPolling"] = true
 	b, _ := json.MarshalIndent(report, "", "  ")

@@ -21,6 +21,6 @@ H5 发送 `?wait=1`，收到空响应后隔 3 秒再查，关闭通话的部署�
 
 压测端默认允许最多与用户数相同的并行 HTTP 连接，园区 WebSocket 单独计数。可设 `CAPACITY_HTTP_CONNECTIONS=512` 复现早期连接池设置。报告记录 HTTP 连接上限和结束时每个园区节点实际承载的人数。
 
-`finalLiveParkSockets` 是停止客户端前的活跃连接数。`finalParkOwners` 记录每个用户最后一次收到的房间归属。`stoppedParkOwner` 取自故障前蓝节点自己的房间目录。若发生错误，`firstErrorUnixMs` 和 `lastErrorUnixMs` 给出该阶段该动作首次及最后一次错误的 Unix 毫秒时间。
+`finalLiveParkSockets` 是停止客户端前的活跃连接数。`finalParkOwners` 记录每个用户最后一次收到的房间归属。`stoppedParkOwner` 取自进场前直接连接蓝节点时返回的真实房间欢迎消息。若发生错误，`firstErrorUnixMs` 和 `lastErrorUnixMs` 给出该阶段该动作首次及最后一次错误的 Unix 毫秒时间。
 
-输出位于 `$CAPACITY_BUILD_DIR/mixed-*`。通过要求故障前满载、切换期间及故障后三个阶段均无业务或来电查询错误，四个模块的所有用户都在故障前满载和切换后完成各自的动作。开启来电探测时，双向邀请均须成功。园区须实际发生重连，停机前直接向蓝节点查询房间归属，结束采样前全部园区长连接须分布在另外两个存活节点，原节点的连接数须为零。另一个独立检查直接查询 MySQL，核对每阶段双方收信、已读、订单编号、买家和库存。重新检查可以运行 `python3 scripts/drills/capacity/verify.py "$CAPACITY_BUILD_DIR/具体运行目录"`。聊天实时推送依赖部署环境的 OpenIM，演练使用持久消息和 HTTP 补拉。
+输出位于 `$CAPACITY_BUILD_DIR/mixed-*`。通过要求故障前满载、切换期间及故障后三个阶段均无业务或来电查询错误，四个模块的所有用户都在故障前满载和切换后完成各自的动作。开启来电探测时，双向邀请均须成功。园区须实际发生重连，进场前通过一次独立的园区连接读取蓝节点的房间归属，结束采样前全部园区长连接须分布在另外两个存活节点，原节点的连接数须为零。另一个独立检查直接查询 MySQL，核对每阶段双方收信、已读、订单编号、买家和库存。重新检查可以运行 `python3 scripts/drills/capacity/verify.py "$CAPACITY_BUILD_DIR/具体运行目录"`。聊天实时推送依赖部署环境的 OpenIM，演练使用持久消息和 HTTP 补拉。
