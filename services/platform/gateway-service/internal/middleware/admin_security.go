@@ -68,7 +68,16 @@ func (s *SecurityClient) ValidateAccess(ctx context.Context, bearer string, c *c
 		return common.ErrDependencyUnavailable
 	}
 	if c.UserType == "user" && s.CustomerBatch != nil {
-		if err := s.checkCustomer(ctx, bearer); err != errLegacyAccess {
+		err := s.checkCustomer(ctx, bearer)
+		if err == errTemporaryAccess {
+			retry, cancel := context.WithTimeout(ctx, time.Second)
+			err = s.checkCustomer(retry, bearer)
+			cancel()
+			if err == errTemporaryAccess {
+				return common.ErrDependencyUnavailable
+			}
+		}
+		if err != errLegacyAccess {
 			return err
 		}
 	}

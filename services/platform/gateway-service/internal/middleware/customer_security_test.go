@@ -65,11 +65,14 @@ func TestBatchChecksFailClosedAndSupportOlderAuthorities(t *testing.T) {
 		legacy       bool
 	}{
 		{"approved", 200, "1", "[0]", nil, false}, {"revoked", 200, "1", "[40105]", common.ErrSessionRevoked, false},
+		{"invalid token", 200, "1", "[" + strconv.Itoa(common.ErrTokenInvalid.Code) + "]", common.ErrTokenInvalid, false},
+		{"forbidden", 403, "", "", common.ErrDependencyUnavailable, false}, {"unknown code", 200, "1", "[99999]", common.ErrDependencyUnavailable, false},
 		{"null decision", 200, "1", "[null]", common.ErrDependencyUnavailable, false}, {"missing decision", 200, "1", "[]", common.ErrDependencyUnavailable, false},
 		{"missing attestation", 200, "", "[0]", common.ErrDependencyUnavailable, false}, {"old authority", 404, "", "", common.ErrSessionRevoked, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var legacy atomic.Bool
+			var batches atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/auth/access" {
 					legacy.Store(true)
@@ -77,6 +80,7 @@ func TestBatchChecksFailClosedAndSupportOlderAuthorities(t *testing.T) {
 					return
 				}
 				signed, e := common.ParseToken("batch-test", strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+				batches.Add(1)
 				if e != nil || signed.ClientID != "gateway-service" || r.Method != "POST" {
 					t.Error("expected a signed internal POST")
 				}
@@ -86,10 +90,70 @@ func TestBatchChecksFailClosedAndSupportOlderAuthorities(t *testing.T) {
 			}))
 			defer srv.Close()
 			client := &SecurityClient{AuthURL: srv.URL, Secret: "batch-test", CustomerBatch: &CustomerAccessBatch{}}
-			if got := client.ValidateAccess(context.Background(), "synthetic", &common.CustomClaims{UserType: "user"}); got != tc.want || legacy.Load() != tc.legacy {
-				t.Fatalf("decision %v, legacy %v", got, legacy.Load())
+			if got := client.ValidateAccess(context.Background(), "synthetic", &common.CustomClaims{UserType: "user"}); got != tc.want || legacy.Load() != tc.legacy || batches.Load() != 1 {
+				t.Fatalf("decision %v, legacy %v, batches %d", got, legacy.Load(), batches.Load())
 			}
 		})
+	}
+}
+
+func TestTransientCustomerCheckRevalidatesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		first  int
+		second int
+		want   error
+	}{
+		{"authority recovers", 200, 0, nil},
+		{"upstream recovers", 503, 0, nil},
+		{"connection recovers", 0, 0, nil},
+		{"revoked during outage", 504, common.ErrSessionRevoked.Code, common.ErrSessionRevoked},
+		{"still unavailable", 502, common.ErrDependencyUnavailable.Code, common.ErrDependencyUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := &SecurityClient{AuthURL: "http://auth.internal", Secret: "batch-test", CustomerBatch: &CustomerAccessBatch{},
+				Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					defer r.Body.Close()
+					var tokens []string
+					if err := json.NewDecoder(r.Body).Decode(&tokens); err != nil || len(tokens) != 1 || tokens[0] != "my-token" {
+						t.Error("recheck did not present the original customer's token")
+					}
+					status, code := http.StatusOK, tc.second
+					if calls.Add(1) == 1 {
+						status, code = tc.first, common.ErrDependencyUnavailable.Code
+						if status == 0 {
+							return nil, io.ErrUnexpectedEOF
+						}
+					}
+					return &http.Response{StatusCode: status, Header: http.Header{"X-Askxuan-Session-Checked": {"1"}}, Body: io.NopCloser(strings.NewReader("[" + strconv.Itoa(code) + "]"))}, nil
+				})},
+			}
+			if err := client.ValidateAccess(context.Background(), "my-token", &common.CustomClaims{UserType: "user"}); err != tc.want || calls.Load() != 2 {
+				t.Fatalf("got %v, %d live checks", err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestTransientCustomerCheckHasOneSecondToRecover(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		<-release
+		w.Header().Set("X-AskXuan-Session-Checked", "1")
+		_, _ = io.WriteString(w, "[0]")
+	}))
+	defer srv.Close()
+	defer close(release)
+	client := &SecurityClient{AuthURL: srv.URL, Secret: "batch-test", CustomerBatch: &CustomerAccessBatch{}}
+	started := time.Now()
+	if err := client.ValidateAccess(context.Background(), "my-token", &common.CustomClaims{UserType: "user"}); err != common.ErrDependencyUnavailable || time.Since(started) > 2*time.Second || calls.Load() != 2 {
+		t.Fatalf("got %v after %v, %d checks", err, time.Since(started), calls.Load())
 	}
 }
 

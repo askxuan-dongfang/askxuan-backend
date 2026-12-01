@@ -27,8 +27,12 @@ type CustomerAccessBatch struct {
 }
 
 var errLegacyAccess = errors.New("authority has no batch endpoint")
+var errTemporaryAccess = errors.New("customer authority temporarily unavailable")
 
 func (s *SecurityClient) checkCustomer(ctx context.Context, token string) error {
+	if ctx.Err() != nil {
+		return common.ErrDependencyUnavailable
+	}
 	q := s.CustomerBatch
 	check := accessCheck{token, make(chan error, 1)}
 	q.mu.Lock()
@@ -52,6 +56,8 @@ func (s *SecurityClient) checkCustomer(ctx context.Context, token string) error 
 						result = common.ErrSessionRevoked
 					case common.ErrTokenInvalid.Code:
 						result = common.ErrTokenInvalid
+					case common.ErrDependencyUnavailable.Code:
+						result = errTemporaryAccess
 					default:
 						result = common.ErrDependencyUnavailable
 					}
@@ -69,6 +75,9 @@ func (s *SecurityClient) checkCustomer(ctx context.Context, token string) error 
 	case <-ctx.Done():
 		return common.ErrDependencyUnavailable
 	case err := <-check.reply:
+		if ctx.Err() != nil {
+			return common.ErrDependencyUnavailable
+		}
 		return err
 	}
 }
@@ -113,11 +122,14 @@ func (s *SecurityClient) customerBatchResult(group []accessCheck) ([]*int, error
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, common.ErrDependencyUnavailable
+		return nil, errTemporaryAccess
 	}
 	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusMethodNotAllowed {
+	switch res.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return nil, errLegacyAccess
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return nil, errTemporaryAccess
 	}
 	var codes []*int
 	if res.StatusCode != http.StatusOK || res.Header.Get("X-AskXuan-Session-Checked") != "1" || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&codes) != nil || len(codes) != len(group) {
