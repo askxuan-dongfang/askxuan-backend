@@ -9,7 +9,7 @@ compose=(docker compose -p askxuan-capacity -f compose.yaml)
 "${compose[@]}" start blue green >/dev/null
 restore() { "${compose[@]}" start blue >/dev/null; }
 trap restore EXIT
-"${compose[@]}" run --rm --no-deps driver -users "$users" -ramp "${CAPACITY_RAMP:-60s}" -hold "${CAPACITY_HOLD:-90s}" -write-spread "${CAPACITY_WRITE_SPREAD:-40s}" -out "/results/${out##*/}" -fault &
+"${compose[@]}" run --rm --no-deps driver -users "$users" -http-connections "${CAPACITY_HTTP_CONNECTIONS:-0}" -ramp "${CAPACITY_RAMP:-60s}" -hold "${CAPACITY_HOLD:-90s}" -write-spread "${CAPACITY_WRITE_SPREAD:-40s}" -out "/results/${out##*/}" -fault &
 pid=$!
 echo "Run directory: $out"
 while [[ ! -e "$out/cut-request" ]]; do

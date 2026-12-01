@@ -27,7 +27,7 @@ import (
 const base = "http://127.0.0.1:18586"
 const secret = "isolated-capacity-drill-local-signing-key-20261201"
 
-var client = &http.Client{Timeout: 12 * time.Second, Transport: &http.Transport{MaxIdleConns: 384, MaxIdleConnsPerHost: 384, MaxConnsPerHost: 512}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var client = &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var stage atomic.Int32
 var phaseTimes [3]atomic.Int64
 var faultStarting atomic.Bool
@@ -142,6 +142,7 @@ type vu struct {
 	id        int
 	kind      string
 	token     string
+	roomOwner string
 	confirmed [3]atomic.Int64
 }
 
@@ -208,6 +209,7 @@ func (v *vu) park(ctx context.Context) {
 		mu.Lock()
 		owner := strings.Split(msg.RoomID, "-")
 		if len(owner) > 1 {
+			v.roomOwner = owner[1]
 			phase := phaseLabel(p)
 			if parkOwners[phase] == nil {
 				parkOwners[phase] = map[string]int{}
@@ -417,6 +419,7 @@ func (v *vu) user(ctx context.Context, master string) {
 }
 func main() {
 	n := flag.Int("users", 10000, "distinct simulated users")
+	connections := flag.Int("http-connections", 0, "HTTP connection limit, defaults to one per user")
 	ramp := flag.Duration("ramp", 60*time.Second, "arrival ramp")
 	hold := flag.Duration("hold", 90*time.Second, "full-load time per phase")
 	dir := flag.String("out", "", "local run directory")
@@ -427,6 +430,13 @@ func main() {
 	if *n < 10 || *n > 10000 || *dir == "" {
 		panic("users 10..10000 and out required")
 	}
+	if *connections == 0 {
+		*connections = *n
+	}
+	if *connections < 1 || *connections > 10000 {
+		panic("http-connections must be 1..10000")
+	}
+	client.Transport = &http.Transport{MaxIdleConns: *connections, MaxIdleConnsPerHost: *connections, MaxConnsPerHost: *connections, IdleConnTimeout: 90 * time.Second}
 	if e := os.MkdirAll(*dir, 0700); e != nil {
 		panic(e)
 	}
@@ -494,8 +504,12 @@ func main() {
 	cancel()
 	wg.Wait()
 	coverage := map[string]map[string]int{}
+	finalOwners := map[string]int{}
 	lastConfirmation := map[string]int64{}
 	for _, v := range users {
+		if v.kind == "park" {
+			finalOwners[v.roomOwner]++
+		}
 		for phase := range v.confirmed {
 			key := fmt.Sprint(phase)
 			if coverage[key] == nil {
@@ -534,10 +548,10 @@ func main() {
 			passed = false
 		}
 	}
-	if *fault && (stats["2/park.reconnect"] == nil || stats["2/park.reconnect"].OK == 0 || len(parkOwners["2"]) != 1) {
+	if *fault && (len(parkOwners["0"]) < 2 || reconnects.Load() == 0 || len(finalOwners) != 1 || finalOwners[""] != 0) {
 		passed = false
 	}
-	report := map[string]any{"run": runID, "passed": passed, "users": *n, "mix": group, "confirmedDistinct": coverage, "metrics": metrics, "lastUserConfirmedMs": lastConfirmation, "upstreams": nodes, "roomOwners": parkOwners, "peakParkSockets": peakSockets.Load(), "rejoined": reconnects.Load(), "ramp": ramp.String(), "writeSpread": writeSpread.String(), "holdPerPhase": hold.String(), "nodeFailure": *fault, "duration": time.Since(start).String()}
+	report := map[string]any{"run": runID, "passed": passed, "users": *n, "httpConnectionLimit": *connections, "mix": group, "confirmedDistinct": coverage, "metrics": metrics, "lastUserConfirmedMs": lastConfirmation, "upstreams": nodes, "roomOwners": parkOwners, "finalParkOwners": finalOwners, "peakParkSockets": peakSockets.Load(), "rejoined": reconnects.Load(), "ramp": ramp.String(), "writeSpread": writeSpread.String(), "holdPerPhase": hold.String(), "nodeFailure": *fault, "duration": time.Since(start).String()}
 	b, _ := json.MarshalIndent(report, "", "  ")
 	if e = os.WriteFile(filepath.Join(*dir, "result.json"), b, 0600); e != nil {
 		panic(e)
