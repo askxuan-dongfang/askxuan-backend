@@ -23,6 +23,8 @@ import (
 type SecurityClient struct {
 	AuthURL, AuditURL, Secret string
 	Client                    *http.Client
+	AccessSlots               chan struct{}
+	LegacySessionCheck        func(context.Context, *common.CustomClaims) error
 }
 
 func (s *SecurityClient) call(ctx context.Context, method, url, bearer string, payload any) error {
@@ -64,6 +66,15 @@ func (s *SecurityClient) ValidateAccess(ctx context.Context, bearer string, c *c
 	if s.AuthURL == "" {
 		return common.ErrDependencyUnavailable
 	}
+	// Queue before the upstream timeout so a burst does not exhaust the live account database.
+	if s.AccessSlots != nil {
+		select {
+		case s.AccessSlots <- struct{}{}:
+			defer func() { <-s.AccessSlots }()
+		case <-ctx.Done():
+			return common.ErrDependencyUnavailable
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(s.AuthURL, "/")+"/api/v1/auth/access", nil)
 	if err != nil {
 		return common.ErrDependencyUnavailable
@@ -73,11 +84,15 @@ func (s *SecurityClient) ValidateAccess(ctx context.Context, bearer string, c *c
 	if client == nil {
 		client = &http.Client{Timeout: 3 * time.Second}
 	}
+	req.Header.Set("Prefer", "return=minimal")
 	res, err := client.Do(req)
 	if err != nil {
 		return common.ErrDependencyUnavailable
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNoContent && res.Header.Get("X-AskXuan-Session-Checked") == "1" {
+		return nil
+	}
 	var out struct {
 		Code *int `json:"code"`
 	}
@@ -86,6 +101,10 @@ func (s *SecurityClient) ValidateAccess(ctx context.Context, bearer string, c *c
 	}
 	switch *out.Code {
 	case 0:
+		// Prior auth versions return the account response without attesting the session check.
+		if s.LegacySessionCheck != nil {
+			return s.LegacySessionCheck(ctx, c)
+		}
 		return nil
 	case common.ErrSessionRevoked.Code:
 		return common.ErrSessionRevoked

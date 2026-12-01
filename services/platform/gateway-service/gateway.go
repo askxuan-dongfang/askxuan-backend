@@ -112,8 +112,12 @@ func main() {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
-	security := &middleware.SecurityClient{AuthURL: internalURL(authTarget), AuditURL: internalURL(auditTarget), Secret: c.Auth.AccessSecret, Client: &http.Client{Timeout: timeout, Transport: transport}}
-	handler = middleware.AuthWithOptions(c.Auth.AccessSecret, c.NoAuthPaths, middleware.AuthOptions{ValidateAccess: security.ValidateAccess, Recorder: security, RecheckInterval: 3 * time.Second, SessionChecks: []func(context.Context, *common.CustomClaims) error{func(ctx context.Context, claims *common.CustomClaims) error {
+	activeChecks := c.Security.MaxConcurrentAccess
+	if activeChecks == 0 {
+		activeChecks = 64 // Match the auth service database pool on a single node.
+	}
+	security := &middleware.SecurityClient{AuthURL: internalURL(authTarget), AuditURL: internalURL(auditTarget), Secret: c.Auth.AccessSecret, Client: &http.Client{Timeout: timeout, Transport: transport}, AccessSlots: make(chan struct{}, activeChecks)}
+	security.LegacySessionCheck = func(ctx context.Context, claims *common.CustomClaims) error {
 		err := identity.CheckSession(ctx, sessionRedis, claims.SessionID, identity.SessionDomain(claims.UserType, claims.Roles), claims.UserId)
 		if err == nil {
 			return nil
@@ -122,7 +126,8 @@ func main() {
 			return common.ErrSessionRevoked
 		}
 		return common.ErrDependencyUnavailable
-	}}})(handler)
+	}
+	handler = middleware.AuthWithOptions(c.Auth.AccessSecret, c.NoAuthPaths, middleware.AuthOptions{ValidateAccess: security.ValidateAccess, Recorder: security, RecheckInterval: 3 * time.Second})(handler)
 	handler = middleware.Cors(handler)
 
 	addr := fmt.Sprintf("%s:%d", c.Host, c.Port)

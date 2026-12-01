@@ -17,6 +17,73 @@ import (
 	"github.com/askxuan/gateway-service/internal/proxy"
 )
 
+func TestOnlyLiveSessionAttestationReplacesLegacyRedisCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		marker   string
+		expect   error
+		fallback bool
+	}{
+		{"fresh", 204, "1", nil, false},
+		{"missing attestation", 204, "", common.ErrDependencyUnavailable, false},
+		{"older authority", 200, "", common.ErrSessionRevoked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Prefer") != "return=minimal" {
+					t.Error("missing negotiation")
+				}
+				w.Header().Set("X-AskXuan-Session-Checked", tc.marker)
+				w.WriteHeader(tc.status)
+				if tc.status == 200 {
+					_, _ = io.WriteString(w, `{"code":0}`)
+				}
+			}))
+			defer server.Close()
+			called := false
+			client := &SecurityClient{AuthURL: server.URL, LegacySessionCheck: func(context.Context, *common.CustomClaims) error {
+				called = true
+				return common.ErrSessionRevoked
+			}}
+			err := client.ValidateAccess(context.Background(), "test", &common.CustomClaims{UserType: "user"})
+			if err != tc.expect || called != tc.fallback {
+				t.Fatalf("error %v, legacy session check %v", err, called)
+			}
+		})
+	}
+}
+
+func TestQueuedAccessStillChecksLiveAuthority(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{}, 2)
+	authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		_, _ = io.WriteString(w, `{"code":0}`)
+	}))
+	defer authority.Close()
+	check := &SecurityClient{AuthURL: authority.URL, AccessSlots: make(chan struct{}, 1)}
+	claims := &common.CustomClaims{UserType: "user"}
+	done := make(chan error, 2)
+	go func() { done <- check.ValidateAccess(context.Background(), "active", claims) }()
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := check.ValidateAccess(ctx, "cancelled", claims); err != common.ErrDependencyUnavailable {
+		t.Fatalf("cancelled waiter: %v", err)
+	}
+	go func() { done <- check.ValidateAccess(context.Background(), "next", claims) }()
+	release <- struct{}{}
+	<-entered
+	release <- struct{}{}
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestConsumerAvailabilityCoversReadsWritesUploadsAndPublicPersonalization(t *testing.T) {
 	token, _ := common.GenAccessToken("consumer-security-test", common.TokenInfo{UserId: 7, UserType: "user", Roles: []string{"customer"}, ClientID: "customer"}, 60)
 	for _, surface := range []struct{ method, path string }{

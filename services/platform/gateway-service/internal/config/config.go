@@ -18,9 +18,10 @@ type Config struct {
 		AccessSecret string
 	}
 	Security struct {
-		AuthTarget  string `json:",optional"`
-		AuditTarget string `json:",optional"`
-		TimeoutMs   int    `json:",default=3000"`
+		AuthTarget          string `json:",optional"`
+		AuditTarget         string `json:",optional"`
+		TimeoutMs           int    `json:",default=3000"`
+		MaxConcurrentAccess int    `json:",optional,range=[1:10000]"`
 	} `json:",optional"`
 	Etcd struct {
 		Hosts []string

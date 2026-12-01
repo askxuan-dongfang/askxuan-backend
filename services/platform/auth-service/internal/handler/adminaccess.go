@@ -79,6 +79,12 @@ func registerAdminAccess(server *rest.Server, s *svc.ServiceContext) {
 			common.JsonError(w, err)
 			return
 		}
+		if r.Header.Get("Prefer") == "return=minimal" {
+			w.Header().Set("X-AskXuan-Session-Checked", "1")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		templeName := ""
 		if info.TempleCode != "" {
 			if err := s.DB.QueryRowCtx(r.Context(), &templeName, "SELECT name FROM askxuan_temple.temple WHERE code=?", info.TempleCode); err != nil {
