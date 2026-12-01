@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"github.com/askxuan/common"
 	"github.com/askxuan/diy-service/internal/config"
 	"github.com/askxuan/diy-service/internal/model"
 	"github.com/askxuan/diy-service/internal/modeling"
@@ -12,6 +13,7 @@ import (
 
 // ServiceContext diy 服务依赖容器
 type ServiceContext struct {
+	PriceReads          common.SharedRead[*model.PricedOrderAvailability]
 	Modeling            *modeling.Manager
 	Config              config.Config
 	DB                  sqlx.SqlConn

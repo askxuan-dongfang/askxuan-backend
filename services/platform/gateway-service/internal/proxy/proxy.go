@@ -2,9 +2,12 @@ package proxy
 
 import (
 	"context"
+	"errors"
+	"github.com/askxuan/common"
 	"net/http"
 	"net/http/httputil"
 	"strings"
+	"sync"
 
 	"github.com/askxuan/gateway-service/internal/config"
 	"github.com/askxuan/gateway-service/internal/discovery"
@@ -13,6 +16,11 @@ import (
 
 // targetAddrKey 用于在 request context 中传递动态选中的下游实例地址
 type targetAddrKey struct{}
+
+type responseBuffers struct{ pool sync.Pool }
+
+func (b *responseBuffers) Get() []byte  { return b.pool.Get().([]byte) }
+func (b *responseBuffers) Put(p []byte) { b.pool.Put(p) }
 
 // New 构造网关反向代理 Handler
 // 路由匹配按前缀长度降序（最长前缀优先）。
@@ -34,7 +42,8 @@ func New(upstreams []config.Upstream, disc *discovery.Discovery, transport http.
 
 	// 共用一个 ReverseProxy，目标地址在 Director 中通过 context 动态设置
 	proxy := &httputil.ReverseProxy{
-		Transport: transport,
+		BufferPool: &responseBuffers{pool: sync.Pool{New: func() any { return make([]byte, 32<<10) }}},
+		Transport:  transport,
 		Director: func(r *http.Request) {
 			addr, _ := r.Context().Value(targetAddrKey{}).(string)
 			r.URL.Scheme = "http"
@@ -47,6 +56,12 @@ func New(upstreams []config.Upstream, disc *discovery.Discovery, transport http.
 		},
 		// 自定义错误处理，避免网关直接 502 暴露内部错误
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// An authority decision before response headers applies to this user, not to gateway health.
+			var cause *common.BizError
+			if errors.As(context.Cause(r.Context()), &cause) {
+				common.JsonError(w, cause)
+				return
+			}
 			logx.Errorf("代理请求失败 path=%s: %v", r.URL.Path, err)
 			writeBadGateway(w, "下游服务不可用")
 		},

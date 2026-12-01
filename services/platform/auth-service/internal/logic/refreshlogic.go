@@ -87,18 +87,7 @@ func (l *RefreshLogic) refreshIdentity(claims *common.CustomClaims) (common.Toke
 	}
 	if claims.UserType == "user" {
 		u, err := l.svcCtx.UserReadonlyModel.FindByID(l.ctx, claims.UserId)
-		if err != nil {
-			return common.TokenInfo{}, refreshLookupError(err)
-		}
-		if u == nil || u.Id != claims.UserId {
-			return common.TokenInfo{}, common.ErrSessionRevoked
-		}
-		// The durable revision changes atomically with every ban/unban. An old
-		// access or refresh token can never become usable again after restoration.
-		if u.Status != 1 || u.AuthzVersion != claims.AccountVersion {
-			return common.TokenInfo{}, common.ErrSessionRevoked
-		}
-		return common.TokenInfo{UserId: u.Id, Mobile: u.Mobile, UserType: "user", Roles: []string{model.RoleCodeCustomer}, ClientID: "customer", AccountVersion: u.AuthzVersion}, nil
+		return customerTokenInfo(claims, u, err)
 	}
 	// Never infer this branch from an absent or unrecognized identity domain.
 	if claims.UserType != "admin" && claims.UserType != "master" {

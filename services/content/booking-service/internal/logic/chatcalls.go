@@ -11,9 +11,11 @@ import (
 	"github.com/askxuan/common"
 	"github.com/askxuan/common/middleware"
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -71,19 +73,23 @@ func chatCallAuth(ctx context.Context, s *svc.ServiceContext, id string, send bo
 	return resolveChatParticipant(ctx, s, ent, send)
 }
 
-const callColumns = "id,conversation_id,caller_id,callee_id,kind,state,offer,COALESCE(answer,'') answer,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') created_at"
+const callExpired = "((state='ringing' AND created_at<NOW()-INTERVAL 60 SECOND) OR (state='active' AND (caller_seen<NOW()-INTERVAL 45 SECOND OR callee_seen<NOW()-INTERVAL 45 SECOND)) OR created_at<NOW()-INTERVAL 2 HOUR)"
+const callColumns = "id,conversation_id,caller_id,callee_id,kind,IF(active_key IS NOT NULL AND " + callExpired + ",IF(state='ringing','missed','ended'),state) state,offer,COALESCE(answer,'') answer,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') created_at"
 
-func expireChatCalls(ctx context.Context, s *svc.ServiceContext) error {
-	_, err := s.DB.ExecCtx(ctx, `UPDATE chat_call SET state=IF(state='ringing','missed','ended'),active_key=NULL,ended_at=NOW() WHERE active_key IS NOT NULL AND ((state='ringing' AND created_at<NOW()-INTERVAL 60 SECOND) OR (state='active' AND (caller_seen<NOW()-INTERVAL 45 SECOND OR callee_seen<NOW()-INTERVAL 45 SECOND)) OR created_at<NOW()-INTERVAL 2 HOUR)`)
+func expireChatCalls(ctx context.Context, s *svc.ServiceContext, conversation string) error {
+	query := "UPDATE chat_call SET state=IF(state='ringing','missed','ended'),active_key=NULL,ended_at=NOW() WHERE active_key IS NOT NULL AND " + callExpired
+	var args []any
+	if conversation != "" {
+		query += " AND active_key=?"
+		args = append(args, conversation)
+	}
+	_, err := s.DB.ExecCtx(ctx, query, args...)
 	return err
 }
 func ChatCallGet(ctx context.Context, s *svc.ServiceContext, req *ChatCallReq) (map[string]any, error) {
 	p, err := chatCallAuth(ctx, s, req.Id, false)
 	if err != nil {
 		return nil, err
-	}
-	if err = expireChatCalls(ctx, s); err != nil {
-		return nil, common.ErrSystem
 	}
 	var calls []ChatCall
 	query := "SELECT " + callColumns + " FROM chat_call WHERE conversation_id=?"
@@ -92,7 +98,7 @@ func ChatCallGet(ctx context.Context, s *svc.ServiceContext, req *ChatCallReq) (
 		query += " AND id=?"
 		args = append(args, req.Call)
 	} else {
-		query += " AND active_key IS NOT NULL"
+		query += " AND active_key IS NOT NULL AND NOT " + callExpired
 	}
 	query += " ORDER BY created_at DESC LIMIT 1"
 	if err = s.DB.QueryRowsCtx(ctx, &calls, query, args...); err != nil {
@@ -123,7 +129,7 @@ func ChatCallAction(ctx context.Context, s *svc.ServiceContext, req *ChatCallReq
 	if err != nil {
 		return nil, err
 	}
-	if err = expireChatCalls(ctx, s); err != nil {
+	if err = expireChatCalls(ctx, s, req.Id); err != nil {
 		return nil, common.ErrSystem
 	}
 	if req.Action == "start" {
@@ -215,7 +221,76 @@ func ChatCallAction(ctx context.Context, s *svc.ServiceContext, req *ChatCallReq
 	return ChatCallGet(ctx, s, req)
 }
 
-func ChatIncomingCall(ctx context.Context, s *svc.ServiceContext) (map[string]any, error) {
+type ringWaiter struct {
+	callee string
+	until  time.Time
+	check  chan bool
+}
+
+// Each node watches the shared database so an invitation started on either node wakes its recipient.
+type IncomingCallWaiters struct {
+	mu      sync.Mutex
+	pending map[*ringWaiter]struct{}
+	running bool
+}
+
+func (w *IncomingCallWaiters) wait(ctx context.Context, db sqlx.SqlConn, callee string) (bool, error) {
+	// Yield idle connections before the gateway's three-second session recheck.
+	r := &ringWaiter{callee: callee, until: time.Now().Add(2 * time.Second), check: make(chan bool, 1)}
+	w.mu.Lock()
+	if w.pending == nil {
+		w.pending = make(map[*ringWaiter]struct{})
+	}
+	w.pending[r] = struct{}{}
+	if !w.running {
+		w.running = true
+		go w.watch(db)
+	}
+	w.mu.Unlock()
+	select {
+	case check := <-r.check:
+		return check, nil
+	case <-ctx.Done():
+		w.mu.Lock()
+		delete(w.pending, r)
+		w.mu.Unlock()
+		return false, ctx.Err()
+	}
+}
+
+func (w *IncomingCallWaiters) watch(db sqlx.SqlConn) {
+	timer := time.NewTicker(250 * time.Millisecond)
+	defer timer.Stop()
+	for range timer.C {
+		w.mu.Lock()
+		if len(w.pending) == 0 {
+			w.running = false
+			w.mu.Unlock()
+			return
+		}
+		w.mu.Unlock()
+		observed := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		var ids []string
+		err := db.QueryRowsCtx(ctx, &ids, "SELECT DISTINCT callee_id FROM chat_call WHERE active_key IS NOT NULL AND state='ringing' AND created_at>=NOW()-INTERVAL 60 SECOND")
+		cancel()
+		ringing := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			ringing[id] = true
+		}
+		w.mu.Lock()
+		for r := range w.pending {
+			check := err != nil || ringing[r.callee]
+			if check || !r.until.After(observed) {
+				delete(w.pending, r)
+				r.check <- check
+			}
+		}
+		w.mu.Unlock()
+	}
+}
+
+func ChatIncomingCall(ctx context.Context, s *svc.ServiceContext, waiters *IncomingCallWaiters) (map[string]any, error) {
 	identity := ""
 	if id := middleware.MasterIDFromCtx(ctx); id > 0 {
 		identity = "m_" + strconv.FormatInt(id, 10)
@@ -226,12 +301,22 @@ func ChatIncomingCall(ctx context.Context, s *svc.ServiceContext) (map[string]an
 		}
 		identity = "u_" + user
 	}
+	enabled := os.Getenv("CHAT_TURN_URLS") != "" && os.Getenv("CHAT_TURN_SECRET") != ""
+	if enabled && waiters != nil {
+		check, err := waiters.wait(ctx, s.DB, identity)
+		if err != nil {
+			return nil, err
+		}
+		if !check {
+			return map[string]any{"call": nil}, nil
+		}
+	}
 	var calls []ChatCall
 	if err := s.DB.QueryRowsCtx(ctx, &calls, "SELECT "+callColumns+" FROM chat_call WHERE callee_id=? AND state='ringing' AND created_at>=NOW()-INTERVAL 60 SECOND AND active_key IS NOT NULL ORDER BY created_at LIMIT 1", identity); err != nil {
 		return nil, common.ErrSystem
 	}
 	if len(calls) == 0 {
-		if os.Getenv("CHAT_TURN_URLS") == "" || os.Getenv("CHAT_TURN_SECRET") == "" {
+		if !enabled {
 			return map[string]any{"call": nil, "pollAfterMs": 30000}, nil
 		}
 		return map[string]any{"call": nil}, nil

@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +105,30 @@ func TestHumanIntrospectionUsesRealSIDAndDurableCustomerState(t *testing.T) {
 	}
 	// A fresh version uses a live SID, then becomes invalid immediately at logout.
 	fresh, _ := common.GenAccessToken(sc.Config.Auth.AccessSecret, common.TokenInfo{UserId: id, UserType: "user", Roles: []string{"customer"}, ClientID: "customer", SessionID: sid, AccountVersion: 2}, 60)
+	gateway, _ := common.SignServiceToken(sc.Config.Auth.AccessSecret, "gateway-service")
+	otherService, _ := common.SignServiceToken(sc.Config.Auth.AccessSecret, "booking-service")
+	missing, _ := common.GenAccessToken(sc.Config.Auth.AccessSecret, common.TokenInfo{UserId: id, UserType: "user", Roles: []string{"customer"}, ClientID: "customer", SessionID: "missing-for-batch", AccountVersion: 2}, 60)
+	checkBatch := func(service string, tokens []string, status int, want []int) {
+		t.Helper()
+		body, _ := json.Marshal(tokens)
+		r := httptest.NewRequest("POST", "/internal/gateway/customer-access", bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+service)
+		w := httptest.NewRecorder()
+		customerAccessBatchHandler(sc)(w, r)
+		if w.Code != status {
+			t.Fatalf("batch HTTP %d, expected %d", w.Code, status)
+		}
+		if want != nil {
+			var got []int
+			if w.Header().Get("X-AskXuan-Session-Checked") != "1" || json.Unmarshal(w.Body.Bytes(), &got) != nil || !slices.Equal(got, want) {
+				t.Fatalf("batch results %v, expected %v", got, want)
+			}
+		}
+	}
+	checkBatch(fresh, []string{fresh}, 403, nil)
+	checkBatch(otherService, []string{fresh}, 403, nil)
+	checkBatch(gateway, nil, 400, nil)
+	checkBatch(gateway, []string{fresh, token, missing, "malformed", gateway, fresh}, 200, []int{0, 40105, 40105, common.ErrTokenInvalid.Code, common.ErrTokenInvalid.Code, 0})
 	req.Header.Set("Authorization", "Bearer "+fresh)
 	if _, _, err = currentHumanClaims(sc, req); err != nil {
 		t.Fatal(err)
@@ -109,6 +136,7 @@ func TestHumanIntrospectionUsesRealSIDAndDurableCustomerState(t *testing.T) {
 	if err = identity.RevokeSession(ctx, store, sid); err != nil {
 		t.Fatal(err)
 	}
+	checkBatch(gateway, []string{fresh}, 200, []int{common.ErrSessionRevoked.Code})
 	if _, _, err = currentHumanClaims(sc, req); !errors.Is(err, common.ErrSessionRevoked) {
 		t.Fatal("revoked SID acquired a live identity", err)
 	}

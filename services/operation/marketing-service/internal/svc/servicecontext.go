@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"github.com/askxuan/common"
 	"github.com/askxuan/marketing-service/internal/config"
 	"github.com/askxuan/marketing-service/internal/model"
 	"github.com/askxuan/marketing-service/internal/rewards"
@@ -10,8 +11,9 @@ import (
 
 // ServiceContext marketing 服务依赖容器
 type ServiceContext struct {
-	Config  config.Config
-	Rewards rewards.Store
+	ActivityReads common.SharedRead[model.Activity]
+	Config        config.Config
+	Rewards       rewards.Store
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {

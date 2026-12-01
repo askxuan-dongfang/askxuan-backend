@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -56,6 +57,7 @@ func currentAdminClaims(s *svc.ServiceContext, r *http.Request) (*common.CustomC
 	return claims, info, nil
 }
 func registerAdminAccess(server *rest.Server, s *svc.ServiceContext) {
+	server.AddRoute(rest.Route{Method: http.MethodPost, Path: "/internal/gateway/customer-access", Handler: customerAccessBatchHandler(s)})
 	// Keep privileged account/role endpoints safe even on a direct service connection.
 	server.Use(func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -126,4 +128,25 @@ func registerAdminAccess(server *rest.Server, s *svc.ServiceContext) {
 		}
 		common.Ok(w, out)
 	}})
+}
+
+func customerAccessBatchHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		c, err := common.ParseToken(s.Config.Auth.AccessSecret, raw)
+		if !ok || err != nil || c.UserType != "service" || c.Type != "access" || c.ExpiresAt == nil || c.Subject != "service" || c.Issuer != "gateway-service" || c.ClientID != "gateway-service" || !c.HasRole("platform_service") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		var tokens []string
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&tokens) != nil || len(tokens) == 0 || len(tokens) > 64 {
+			http.Error(w, "invalid batch", http.StatusBadRequest)
+			return
+		}
+		codes := logic.CustomerAccessBatch(r.Context(), s, tokens)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-AskXuan-Session-Checked", "1")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(codes)
+	}
 }

@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +53,108 @@ func TestOnlyLiveSessionAttestationReplacesLegacyRedisCheck(t *testing.T) {
 				t.Fatalf("error %v, legacy session check %v", err, called)
 			}
 		})
+	}
+}
+
+func TestBatchChecksFailClosedAndSupportOlderAuthorities(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		marker, body string
+		want         error
+		legacy       bool
+	}{
+		{"approved", 200, "1", "[0]", nil, false}, {"revoked", 200, "1", "[40105]", common.ErrSessionRevoked, false},
+		{"null decision", 200, "1", "[null]", common.ErrDependencyUnavailable, false}, {"missing decision", 200, "1", "[]", common.ErrDependencyUnavailable, false},
+		{"missing attestation", 200, "", "[0]", common.ErrDependencyUnavailable, false}, {"old authority", 404, "", "", common.ErrSessionRevoked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var legacy atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/auth/access" {
+					legacy.Store(true)
+					_, _ = io.WriteString(w, `{"code":40105}`)
+					return
+				}
+				signed, e := common.ParseToken("batch-test", strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+				if e != nil || signed.ClientID != "gateway-service" || r.Method != "POST" {
+					t.Error("expected a signed internal POST")
+				}
+				w.Header().Set("X-AskXuan-Session-Checked", tc.marker)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			client := &SecurityClient{AuthURL: srv.URL, Secret: "batch-test", CustomerBatch: &CustomerAccessBatch{}}
+			if got := client.ValidateAccess(context.Background(), "synthetic", &common.CustomClaims{UserType: "user"}); got != tc.want || legacy.Load() != tc.legacy {
+				t.Fatalf("decision %v, legacy %v", got, legacy.Load())
+			}
+		})
+	}
+}
+
+func TestConcurrentCustomerChecksKeepTheirOwnDecision(t *testing.T) {
+	var groups atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		groups.Add(1)
+		var tokens []string
+		if err := json.NewDecoder(r.Body).Decode(&tokens); err != nil || len(tokens) == 0 || len(tokens) > 64 {
+			t.Errorf("invalid group of %d: %v", len(tokens), err)
+			http.Error(w, "invalid group", 400)
+			return
+		}
+		codes := make([]int, len(tokens))
+		for i, token := range tokens {
+			id, _ := strconv.Atoi(token)
+			if id%2 == 1 {
+				codes[i] = common.ErrSessionRevoked.Code
+			}
+		}
+		w.Header().Set("X-AskXuan-Session-Checked", "1")
+		_ = json.NewEncoder(w).Encode(codes)
+	}))
+	defer srv.Close()
+	client := &SecurityClient{AuthURL: srv.URL, Secret: "batch-test", CustomerBatch: &CustomerAccessBatch{}}
+	var ready, done sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 96; i++ {
+		ready.Add(1)
+		done.Add(1)
+		go func(id int) {
+			defer done.Done()
+			ready.Done()
+			<-start
+			got := client.checkCustomer(context.Background(), strconv.Itoa(id))
+			if id%2 == 0 && got != nil || id%2 == 1 && got != common.ErrSessionRevoked {
+				t.Errorf("account %d got %v", id, got)
+			}
+		}(i)
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	if n := groups.Load(); n < 2 || n >= 96 {
+		t.Fatalf("96 concurrent accounts used %d groups", n)
+	}
+}
+
+func TestAuthorityCancellationBeforeHeadersDoesNotMarkGatewayDown(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer upstream.Close()
+	var checks atomic.Int32
+	h := AuthWithOptions("cancel-test", nil, AuthOptions{RecheckInterval: 10 * time.Millisecond, ValidateAccess: func(context.Context, string, *common.CustomClaims) error {
+		if checks.Add(1) > 1 {
+			return common.ErrSessionRevoked
+		}
+		return nil
+	}})(proxy.New([]config.Upstream{{Prefix: "/api/v1/chats", Target: strings.TrimPrefix(upstream.URL, "http://")}}, nil, http.DefaultTransport))
+	token, _ := common.GenAccessToken("cancel-test", common.TokenInfo{UserId: 7, UserType: "user", Roles: []string{"customer"}, ClientID: "customer"}, 60)
+	r := httptest.NewRequest("GET", "/api/v1/chats/incoming-call", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"code":40105`) {
+		t.Fatalf("expected a user decision, got %d %s", w.Code, w.Body.String())
 	}
 }
 

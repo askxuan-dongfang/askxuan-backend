@@ -59,7 +59,14 @@ func (l *DiyOrderAvailabilityLogic) Check(req *types.DiyOrderAvailabilityReq) (*
 			return nil, common.ErrParam
 		}
 	}
-	availability, err := model.CheckPricedOrderItems(l.ctx, l.svcCtx.DB, toPricedInputs(items))
+	inputs := toPricedInputs(items)
+	key, err := json.Marshal(inputs)
+	if err != nil {
+		return nil, common.ErrParam
+	}
+	availability, err := l.svcCtx.PriceReads.Do(l.ctx, string(key), func(ctx context.Context) (*model.PricedOrderAvailability, error) {
+		return model.CheckPricedOrderItems(ctx, l.svcCtx.DB, inputs)
+	})
 	if err != nil {
 		return nil, mapPricingError(err)
 	}

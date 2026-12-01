@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -48,7 +47,7 @@ type BookingChatModel interface {
 	MarkRead(context.Context, string, string, int64) (int64, error)
 	Unread(context.Context, string, string) (int64, error)
 
-	Insert(ctx context.Context, data *BookingChatMessage) (*BookingChatMessage, bool, error)
+	Insert(ctx context.Context, data *BookingChatMessage, notifyStatus string) (*BookingChatMessage, bool, error)
 	UpdateDelivery(ctx context.Context, id int64, status, serverMsgId string) error
 	FindByClientMessageID(ctx context.Context, bookingId, clientMessageId string) (*BookingChatMessage, error)
 	ListMessages(ctx context.Context, bookingId string, page, size int) ([]*BookingChatMessage, int64, error)
@@ -63,12 +62,7 @@ func NewBookingChatModel(conn sqlx.SqlConn) BookingChatModel {
 
 const bookingChatSelect = `id,booking_id,source_type,client_message_id,openim_server_msg_id,sender_type,sender_id,receiver_id,content,kind,attachment_json,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') create_time`
 
-func (m *defaultBookingChatModel) Insert(ctx context.Context, data *BookingChatMessage) (*BookingChatMessage, bool, error) {
-	if existing, err := m.FindByClientMessageID(ctx, data.BookingId, data.ClientMessageId); err == nil {
-		return existing, false, nil
-	} else if !errors.Is(err, sqlx.ErrNotFound) {
-		return nil, false, err
-	}
+func (m *defaultBookingChatModel) Insert(ctx context.Context, data *BookingChatMessage, notifyStatus string) (*BookingChatMessage, bool, error) {
 	if data.Kind == "" {
 		data.Kind = "text"
 	}
@@ -81,8 +75,8 @@ func (m *defaultBookingChatModel) Insert(ctx context.Context, data *BookingChatM
 	if data.SourceType == "" {
 		data.SourceType = "booking"
 	}
-	result, err := m.conn.ExecCtx(ctx, `INSERT INTO `+bookingChatMessageTable+` (booking_id,source_type,client_message_id,openim_server_msg_id,sender_type,sender_id,receiver_id,content,kind,attachment_json,status,notify_status,notify_after,push_status,push_after,create_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,'pending',NOW(),'pending',NOW(),NOW())`,
-		data.BookingId, data.SourceType, data.ClientMessageId, data.OpenIMServerMsgId, data.SenderType, data.SenderId, data.ReceiverId, data.Content, data.Kind, data.AttachmentJSON, data.Status)
+	result, err := m.conn.ExecCtx(ctx, `INSERT INTO `+bookingChatMessageTable+` (booking_id,source_type,client_message_id,openim_server_msg_id,sender_type,sender_id,receiver_id,content,kind,attachment_json,status,notify_status,notify_after,push_status,push_after,create_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,IF(?='pending',NOW(),NULL),'pending',NOW(),NOW())`,
+		data.BookingId, data.SourceType, data.ClientMessageId, data.OpenIMServerMsgId, data.SenderType, data.SenderId, data.ReceiverId, data.Content, data.Kind, data.AttachmentJSON, data.Status, notifyStatus, notifyStatus)
 	if err != nil {
 		if existing, findErr := m.FindByClientMessageID(ctx, data.BookingId, data.ClientMessageId); findErr == nil {
 			return existing, false, nil

@@ -24,6 +24,7 @@ type SecurityClient struct {
 	AuthURL, AuditURL, Secret string
 	Client                    *http.Client
 	AccessSlots               chan struct{}
+	CustomerBatch             *CustomerAccessBatch
 	LegacySessionCheck        func(context.Context, *common.CustomClaims) error
 }
 
@@ -65,6 +66,11 @@ func (s *SecurityClient) ValidateAccess(ctx context.Context, bearer string, c *c
 	}
 	if s.AuthURL == "" {
 		return common.ErrDependencyUnavailable
+	}
+	if c.UserType == "user" && s.CustomerBatch != nil {
+		if err := s.checkCustomer(ctx, bearer); err != errLegacyAccess {
+			return err
+		}
 	}
 	// Queue before the upstream timeout so a burst does not exhaust the live account database.
 	if s.AccessSlots != nil {

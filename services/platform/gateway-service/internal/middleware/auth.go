@@ -217,10 +217,11 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 			// an error envelope after SSE/download headers or bytes were sent.
 			// ReverseProxy propagates cancellation and closes the current stream.
 			if claims.UserType != "service" && options.ValidateAccess != nil && options.RecheckInterval > 0 {
-				ctx, cancel := context.WithCancel(r.Context())
-				defer cancel()
+				ctx, cancel := context.WithCancelCause(r.Context())
+				defer cancel(nil)
 				r = r.WithContext(ctx)
-				go monitorHumanAccess(ctx, cancel, options, tokenStr, claims)
+				timer := time.AfterFunc(options.RecheckInterval, func() { monitorHumanAccess(ctx, cancel, options, tokenStr, claims) })
+				defer timer.Stop()
 			}
 			// 注入用户信息到请求头，透传给下游服务
 			r.Header.Set(HeaderUserID, strconv.FormatInt(claims.UserId, 10))
@@ -267,30 +268,30 @@ func growthRoleAllowed(path string, c *common.CustomClaims) bool {
 // monitorHumanAccess is request-scoped. A completed request cancels the context,
 // stopping the timer without an additional query. Both credential revocation and
 // an unavailable authority fail closed for an established long-running request.
-func monitorHumanAccess(ctx context.Context, cancel context.CancelFunc, options AuthOptions, token string, claims *common.CustomClaims) {
+func monitorHumanAccess(ctx context.Context, cancel context.CancelCauseFunc, options AuthOptions, token string, claims *common.CustomClaims) {
 	timer := time.NewTicker(options.RecheckInterval)
 	defer timer.Stop()
-	for {
+	for ctx.Err() == nil {
+		// A three-second production cadence plus this two-second total
+		// authority deadline bounds cancellation to five seconds.
+		checkCtx, stopCheck := context.WithTimeout(ctx, 2*time.Second)
+		err := options.ValidateAccess(checkCtx, token, claims)
+		if err == nil {
+			for _, check := range options.SessionChecks {
+				if err = check(checkCtx, claims); err != nil {
+					break
+				}
+			}
+		}
+		stopCheck()
+		if err != nil {
+			cancel(err)
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			// A three-second production cadence plus this two-second total
-			// authority deadline bounds cancellation to five seconds.
-			checkCtx, stopCheck := context.WithTimeout(ctx, 2*time.Second)
-			err := options.ValidateAccess(checkCtx, token, claims)
-			if err == nil {
-				for _, check := range options.SessionChecks {
-					if err = check(checkCtx, claims); err != nil {
-						break
-					}
-				}
-			}
-			stopCheck()
-			if err != nil {
-				cancel()
-				return
-			}
 		}
 	}
 }

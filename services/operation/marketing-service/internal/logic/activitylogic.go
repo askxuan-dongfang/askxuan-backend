@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
+	"strconv"
 
 	"github.com/askxuan/common"
 	"github.com/askxuan/marketing-service/internal/model"
@@ -139,7 +140,9 @@ func (l *AdminActivityUpdateLogic) Update(req *types.ActivityUpdateReq) (*types.
 }
 
 func (l *CustomerActivityListLogic) Detail(req *types.IdReq) (*types.Activity, error) {
-	a, err := model.FindActivity(l.ctx, req.Id)
+	a, err := l.svcCtx.ActivityReads.Do(l.ctx, strconv.FormatInt(req.Id, 10), func(ctx context.Context) (model.Activity, error) {
+		return model.FindActivity(ctx, req.Id)
+	})
 	if errors.Is(err, sqlx.ErrNotFound) {
 		return nil, common.NewBizError(40404, "活动不存在或已结束")
 	}

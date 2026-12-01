@@ -11,6 +11,10 @@ import (
 // StartChatOutbox retries notifications for already-committed messages. A lease
 // prevents concurrent workers from notifying the same row at the same time.
 func StartChatOutbox(ctx context.Context, s *svc.ServiceContext) {
+	// Leave notifications pending until a deployment with an IM endpoint can deliver them.
+	if s.Config.IM.APIURL == "" {
+		return
+	}
 	go func() {
 		tick := time.NewTicker(2 * time.Second)
 		defer tick.Stop()

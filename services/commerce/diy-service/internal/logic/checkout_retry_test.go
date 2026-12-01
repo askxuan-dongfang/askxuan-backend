@@ -27,7 +27,8 @@ func TestCheckoutRetriesWithLastBead(t *testing.T) {
 	}
 	s := &svc.ServiceContext{DB: db, DiyOrderModel: model.NewDiyOrderModel(db), DiyOrderItemModel: model.NewDiyOrderItemModel(db)}
 	user := fmt.Sprint(time.Now().UnixNano())
-	material, e := db.ExecCtx(ctx, "INSERT INTO material(name,spec,unit_price,stock,status) VALUES('Retry fixture','10mm',2,1,'on_shelf')")
+	name := "Retry fixture " + user
+	material, e := db.ExecCtx(ctx, "INSERT INTO material(name,spec,unit_price,stock,status) VALUES(?,'10mm',2,1,'on_shelf')", name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -37,7 +38,7 @@ func TestCheckoutRetriesWithLastBead(t *testing.T) {
 		t.Fatal(e)
 	}
 	did, _ := design.LastInsertId()
-	req := types.DiyOrderCreateReq{RequestId: "retry-last-bead", UserId: user, DesignId: did, AddressId: 1, Items: []types.DiyOrderItem{{MaterialId: mid, MaterialName: "Retry fixture", Spec: "10mm", Quantity: 1, UnitPrice: 2}}}
+	req := types.DiyOrderCreateReq{RequestId: "retry-last-bead", UserId: user, DesignId: did, AddressId: 1, Items: []types.DiyOrderItem{{MaterialId: mid, MaterialName: name, Spec: "10mm", Quantity: 1, UnitPrice: 2}}}
 	type outcome struct {
 		id  int64
 		err error

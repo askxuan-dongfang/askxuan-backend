@@ -72,8 +72,8 @@ func main() {
 
 	// 构建反向代理 Handler
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = 128
-	transport.MaxIdleConns = 512
+	transport.MaxIdleConnsPerHost = 2048
+	transport.MaxIdleConns = 4096
 	proxyHandler := proxy.New(c.Upstreams, disc, transport)
 
 	// 本地健康检查直接在 gateway 返回，避免依赖下游服务或反代配置。
@@ -127,6 +127,7 @@ func main() {
 		}
 		return common.ErrDependencyUnavailable
 	}
+	security.CustomerBatch = &middleware.CustomerAccessBatch{}
 	handler = middleware.AuthWithOptions(c.Auth.AccessSecret, c.NoAuthPaths, middleware.AuthOptions{ValidateAccess: security.ValidateAccess, Recorder: security, RecheckInterval: 3 * time.Second})(handler)
 	handler = middleware.Cors(handler)
 

@@ -35,27 +35,52 @@ func CheckSession(ctx context.Context, r *redis.Redis, sid, domain string, id in
 	if sid == "" {
 		return ErrSessionInvalid
 	}
-	var session, epoch *redis.StringCmd
+	return CheckSessions(ctx, r, []SessionLookup{{sid, domain, id}})[0]
+}
+
+type SessionLookup struct {
+	SID, Domain string
+	UserID      int64
+}
+
+// Keep separate key commands so the pipeline also works across Redis Cluster slots.
+func CheckSessions(ctx context.Context, r *redis.Redis, lookups []SessionLookup) []error {
+	type pair struct{ session, epoch *redis.StringCmd }
+	pairs := make([]pair, len(lookups))
+	results := make([]error, len(lookups))
 	err := r.PipelinedCtx(ctx, func(pipe redis.Pipeliner) error {
-		session = pipe.Get(ctx, "identity:session:"+sid)
-		epoch = pipe.Get(ctx, EpochKey(domain, id))
+		for i, q := range lookups {
+			if q.SID == "" {
+				results[i] = ErrSessionInvalid
+				continue
+			}
+			pairs[i] = pair{pipe.Get(ctx, "identity:session:"+q.SID), pipe.Get(ctx, EpochKey(q.Domain, q.UserID))}
+		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return err
+	for i, p := range pairs {
+		if results[i] != nil {
+			continue
+		}
+		if err != nil && !errors.Is(err, redis.Nil) {
+			results[i] = err
+			continue
+		}
+		if e := p.epoch.Err(); e != nil && !errors.Is(e, redis.Nil) {
+			results[i] = e
+			continue
+		}
+		if e := p.session.Err(); e != nil && !errors.Is(e, redis.Nil) {
+			results[i] = e
+			continue
+		}
+		var s Session
+		q := lookups[i]
+		if json.Unmarshal([]byte(p.session.Val()), &s) != nil || s.Domain != q.Domain || s.UserID != q.UserID || s.Epoch != p.epoch.Val() {
+			results[i] = ErrSessionInvalid
+		}
 	}
-	// A missing epoch is the initial revision. Keep a Redis failure distinct from it.
-	if err := epoch.Err(); err != nil && !errors.Is(err, redis.Nil) {
-		return err
-	}
-	if err := session.Err(); err != nil && !errors.Is(err, redis.Nil) {
-		return err
-	}
-	var s Session
-	if json.Unmarshal([]byte(session.Val()), &s) != nil || s.Domain != domain || s.UserID != id || s.Epoch != epoch.Val() {
-		return ErrSessionInvalid
-	}
-	return nil
+	return results
 }
 func SessionDomain(userType string, roles []string) string {
 	if userType == "user" {

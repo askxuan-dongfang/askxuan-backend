@@ -826,8 +826,13 @@ func chatCallHandler(s *svc.ServiceContext) http.HandlerFunc {
 }
 
 func chatIncomingCallHandler(s *svc.ServiceContext) http.HandlerFunc {
+	waiters := &logic.IncomingCallWaiters{}
 	return func(w http.ResponseWriter, r *http.Request) {
-		resp, err := logic.ChatIncomingCall(r.Context(), s)
+		var watch *logic.IncomingCallWaiters
+		if r.URL.Query().Get("wait") == "1" {
+			watch = waiters
+		}
+		resp, err := logic.ChatIncomingCall(r.Context(), s, watch)
 		if err != nil {
 			common.JsonError(w, err)
 			return

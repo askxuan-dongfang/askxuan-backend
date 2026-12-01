@@ -237,11 +237,15 @@ func (l *ChatMessageSendLogic) Send(req *types.ChatMessageSendReq) (*types.ChatM
 	if err != nil {
 		return nil, err
 	}
+	notifyStatus := "pending"
+	if isTempleChatPair(participant.SenderID, participant.ReceiverID) {
+		notifyStatus = "done"
+	}
 	row, created, err := l.svcCtx.ChatModel.Insert(l.ctx, &model.BookingChatMessage{
 		BookingId: entitlement.SourceID, SourceType: entitlement.SourceType, ClientMessageId: clientMessageID,
 		SenderType: participant.SenderType, SenderId: participant.SenderID, ReceiverId: participant.ReceiverID,
 		Content: content, Kind: kind, AttachmentJSON: attachment, Status: "sent",
-	})
+	}, notifyStatus)
 	if err != nil {
 		return nil, common.ErrSystem
 	}
@@ -250,7 +254,7 @@ func (l *ChatMessageSendLogic) Send(req *types.ChatMessageSendReq) (*types.ChatM
 	}
 	if !created && row.Status != "sent" {
 		// Resume legacy failed/pending rows without replacing their original content.
-		if _, err = l.svcCtx.DB.ExecCtx(l.ctx, "UPDATE booking_chat_message SET status='sent',notify_status='pending',notify_after=NOW() WHERE id=? AND sender_id=?", row.Id, participant.SenderID); err != nil {
+		if _, err = l.svcCtx.DB.ExecCtx(l.ctx, "UPDATE booking_chat_message SET status='sent',notify_status=?,notify_after=IF(?='pending',NOW(),NULL) WHERE id=? AND sender_id=?", notifyStatus, notifyStatus, row.Id, participant.SenderID); err != nil {
 			return nil, common.ErrSystem
 		}
 		row.Status = "sent"

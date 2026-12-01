@@ -3,6 +3,7 @@ package logic
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -186,14 +187,14 @@ func TestChatIntegration(t *testing.T) {
 		if _, err = ChatMarkRead(temple, s, &types.ChatReadReq{Id: "TEST-WHOLE", ThroughId: a.Id}); err != nil {
 			t.Fatal(err)
 		}
+		var done int
+		if err = db.QueryRowCtx(ctx, &done, "SELECT COUNT(*) FROM booking_chat_message WHERE booking_id='TEST-WHOLE' AND notify_status='done'"); err != nil || done != 2 {
+			t.Fatal("temple notification stuck", done, err)
+		}
 		before := fake.count
 		drainChatOutbox(ctx, s)
 		if fake.count != before {
 			t.Fatal("unregistered temple identity reached OpenIM")
-		}
-		var done int
-		if err = db.QueryRowCtx(ctx, &done, "SELECT COUNT(*) FROM booking_chat_message WHERE booking_id='TEST-WHOLE' AND notify_status='done'"); err != nil || done != 2 {
-			t.Fatal("temple notification stuck", done, err)
 		}
 	})
 	t.Run("stable history and monotonic per-reader cursors", func(t *testing.T) {
@@ -249,16 +250,32 @@ func TestChatIntegration(t *testing.T) {
 	t.Run("call lifecycle enforces participants and expires stale sessions", func(t *testing.T) {
 		t.Setenv("CHAT_TURN_SECRET", "")
 		t.Setenv("CHAT_TURN_URLS", "")
-		idle, err := ChatIncomingCall(master, s)
+		waiters := &IncomingCallWaiters{}
+		idle, err := ChatIncomingCall(master, s, waiters)
 		if err != nil || idle["call"] != nil || idle["pollAfterMs"] != 30000 {
 			t.Fatal("idle poll on a deployment with calling disabled", idle, err)
 		}
 		t.Setenv("CHAT_TURN_SECRET", "isolated-test-secret")
 		t.Setenv("CHAT_TURN_URLS", "turn:127.0.0.1:3478")
-		idle, err = ChatIncomingCall(master, s)
+		idle, err = ChatIncomingCall(master, s, nil)
 		if err != nil || idle["pollAfterMs"] != nil {
 			t.Fatal("enabled calls must keep the normal polling cadence", idle, err)
 		}
+		cancelled, stop := context.WithCancel(master)
+		stop()
+		if _, err := ChatIncomingCall(cancelled, s, waiters); !errors.Is(err, context.Canceled) {
+			t.Fatal("disconnect did not release the call check", err)
+		}
+		other := context.WithValue(customer, middleware.CtxKeyUserID, int64(123))
+		type checked struct {
+			response map[string]any
+			err      error
+		}
+		unrelated := make(chan checked, 1)
+		go func() {
+			response, err := ChatIncomingCall(other, s, waiters)
+			unrelated <- checked{response, err}
+		}()
 		id := uuid.NewString()
 		req := &ChatCallReq{Id: "TEST-CALL", Action: "start", Kind: "video", SDP: "v=0\r\nisolated-offer", ClientID: id}
 		if _, err := ChatCallAction(customer, s, req); err != nil {
@@ -267,9 +284,12 @@ func TestChatIntegration(t *testing.T) {
 		if _, err := ChatCallAction(customer, s, req); err != nil {
 			t.Fatal("call retry was not idempotent", err)
 		}
-		ringing, err := ChatIncomingCall(master, s)
+		ringing, err := ChatIncomingCall(master, s, waiters)
 		if err != nil || ringing["call"] == nil || ringing["pollAfterMs"] != nil {
 			t.Fatal("callee missed the ringing invitation", ringing, err)
+		}
+		if result := <-unrelated; result.err != nil || result.response["call"] != nil {
+			t.Fatal("another foreground user received the invitation", result)
 		}
 		req.ClientID = uuid.NewString()
 		if _, err := ChatCallAction(customer, s, req); err == nil {
@@ -296,12 +316,19 @@ func TestChatIntegration(t *testing.T) {
 			t.Fatal("signaling leaked to non-participant")
 		}
 		_, _ = db.ExecCtx(ctx, "UPDATE chat_call SET caller_seen=NOW()-INTERVAL 1 MINUTE WHERE id=?", id)
+		result, err = ChatCallGet(master, s, &ChatCallReq{Id: "TEST-CALL"})
+		if err != nil || result["call"] != nil {
+			t.Fatal("stale call reappeared in the open conversation", result, err)
+		}
 		result, err = ChatCallGet(master, s, &ChatCallReq{Id: "TEST-CALL", Call: id})
 		if err != nil || result["call"].(ChatCall).State != "ended" {
 			t.Fatal("stale session retained device reservation")
 		}
 		if _, err := ChatCallAction(master, s, &ChatCallReq{Id: "TEST-CALL", Call: id, Action: "accept", SDP: "v=0\r\nanswer"}); err == nil {
 			t.Fatal("ended call reopened")
+		}
+		if _, err := ChatCallAction(customer, s, req); err != nil {
+			t.Fatal("stale call blocked the next invitation", err)
 		}
 	})
 	t.Run("private attachments authorize upload send and download", func(t *testing.T) {
