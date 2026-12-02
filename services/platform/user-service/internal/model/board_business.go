@@ -27,12 +27,8 @@ const boardPayments = `WITH paid AS (
 
 const boardAIWhere = `session_id>0 AND status='completed'`
 
-func boardBusinessEvents(ctx context.Context, db sqlx.SqlConn, start, end time.Time) ([]reportEvent, error) {
-	var rows []reportEvent
-	from, to := start.Format(boardDateTime), end.Format(boardDateTime)
-	err := db.QueryRowsPartialCtx(ctx, &rows, boardPayments+`
-	SELECT CONCAT('u:',user_id) actor,board,action,DATE_FORMAT(at,`+sqlActivityTime+`) event_time,duration_ms,campaign
-	FROM (
+const boardBusinessSource = boardPayments + `,
+	board_actions AS (
 		SELECT CAST(user_id AS UNSIGNED) user_id,board,'paid' action,paid_at at,0 duration_ms,0 campaign FROM paid
 			WHERE paid_at>=? AND paid_at<?
 		UNION ALL
@@ -47,7 +43,7 @@ func boardBusinessEvents(ctx context.Context, db sqlx.SqlConn, start, end time.T
 			WHERE s.to_status='completed' AND s.create_time>=? AND s.create_time<? AND b.booking_no NOT LIKE 'EXO-%'
 		UNION ALL
 		SELECT CAST(user_id AS UNSIGNED),'ai','ask',create_time,latency_ms,0 FROM askxuan_ai.ai_usage_log
-			WHERE `+boardAIWhere+` AND create_time>=? AND create_time<?
+			WHERE ` + boardAIWhere + ` AND create_time>=? AND create_time<?
 		UNION ALL
 		SELECT CAST(user_id AS UNSIGNED),'points','participate',
 			DATE_ADD('1970-01-01 08:00:00',INTERVAL created_at SECOND),0,campaign_id FROM askxuan_marketing.reward_entry
@@ -55,9 +51,45 @@ func boardBusinessEvents(ctx context.Context, db sqlx.SqlConn, start, end time.T
 		UNION ALL
 		SELECT CAST(user_id AS UNSIGNED),'points','participate',created_at,0,0 FROM askxuan_payment.points_order
 			WHERE status IN ('pending','shipped','completed') AND created_at>=? AND created_at<?
-	) actions WHERE user_id>0`,
-		from, to, from, to, from, to, from, to, from, to, start.Unix(), end.Unix(), from, to)
+	)`
+
+func boardBusinessArgs(start, end time.Time) []any {
+	from, to := start.Format(boardDateTime), end.Format(boardDateTime)
+	return []any{from, to, from, to, from, to, from, to, from, to, start.Unix(), end.Unix(), from, to}
+}
+
+func boardBusinessEvents(ctx context.Context, db sqlx.SqlConn, start, end time.Time) ([]reportEvent, error) {
+	var rows []reportEvent
+	err := db.QueryRowsPartialCtx(ctx, &rows, boardBusinessSource+`
+		SELECT CONCAT('u:',user_id) actor,board,action,DATE_FORMAT(at,`+sqlActivityTime+`) event_time,duration_ms,campaign
+		FROM board_actions WHERE user_id>0`, boardBusinessArgs(start, end)...)
 	return rows, err
+}
+
+type BoardBusinessStat struct {
+	Board   string `json:"board" db:"board"`
+	Action  string `json:"action" db:"action"`
+	Users   int    `json:"users" db:"users"`
+	Records int    `json:"records" db:"records"`
+}
+
+type BoardBusiness struct {
+	From string              `json:"from"`
+	To   string              `json:"to"`
+	Rows []BoardBusinessStat `json:"rows"`
+}
+
+func readBoardBusiness(ctx context.Context, db sqlx.SqlConn, start, end time.Time) (BoardBusiness, error) {
+	out := BoardBusiness{
+		From: start.Format(boardDate),
+		To:   end.AddDate(0, 0, -1).Format(boardDate),
+		Rows: make([]BoardBusinessStat, 0),
+	}
+	err := db.QueryRowsCtx(ctx, &out.Rows, boardBusinessSource+`
+		SELECT board,action,COUNT(DISTINCT user_id) users,COUNT(*) records
+		FROM board_actions WHERE user_id>0 GROUP BY board,action ORDER BY board,action`,
+		boardBusinessArgs(start, end)...)
+	return out, err
 }
 
 func boardRepurchases(ctx context.Context, db sqlx.SqlConn, start, end time.Time) (map[string]BoardRate, error) {
