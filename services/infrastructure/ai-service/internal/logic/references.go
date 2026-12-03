@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"sync"
 
 	"github.com/askxuan/ai-service/internal/askagent"
@@ -44,13 +43,7 @@ func bindReferences(s *svc.ServiceContext, in *askagent.Input, user string, obse
 			// Keep source numbers stable across retries and parallel searches in
 			// this answer. Private memory never becomes a public citation.
 			mu.Lock()
-			for i := range r.Hits {
-				key := r.Hits[i].ID + "\x00" + r.Hits[i].Hash + "\x00" + strconv.FormatInt(r.Hits[i].Revision, 10)
-				if numbers[key] == 0 {
-					numbers[key] = len(numbers) + 1
-				}
-				r.Hits[i].Citation = numbers[key]
-			}
+			r.NumberHits(numbers)
 			mu.Unlock()
 		}
 		b, e := json.Marshal(r)

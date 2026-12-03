@@ -28,6 +28,7 @@ func registerWeKnora(server *rest.Server, s *svc.ServiceContext) {
 		{"GET", "", "list"}, {"POST", "", "create"}, {"PUT", "/:kb", "update"}, {"DELETE", "/:kb", "delete"},
 		{"GET", "/:kb/documents", "documents"}, {"POST", "/:kb/documents", "manual"}, {"POST", "/:kb/upload", "upload"},
 		{"GET", "/:kb/documents/:doc/chunks", "chunks"}, {"PUT", "/:kb/documents/:doc", "policy"}, {"DELETE", "/:kb/documents/:doc", "delete_doc"}, {"POST", "/:kb/documents/:doc/reparse", "reparse"},
+		{"GET", "/:kb/documents/:doc/chunks/:chunk", "chunk"},
 		{"POST", "/:kb/search", "search"}, {"GET", "/:kb/graph", "graph"}, {"PUT", "/:kb/graph", "graph_config"},
 		{"POST", "/:kb/wiki/:kind", "wiki_write"}, {"PUT", "/:kb/wiki", "wiki_config"}, {"GET", "/:kb/wiki-models", "wiki_models"}, {"GET", "/:kb/wiki", "wiki_status"}, {"GET", "/:kb/wiki/:kind", "wiki_read"},
 	} {
@@ -71,6 +72,7 @@ func weknoraHandler(s *svc.ServiceContext, action string) http.HandlerFunc {
 			Kind  string `path:"kind,optional"`
 			KB    string `path:"kb,optional"`
 			Doc   string `path:"doc,optional"`
+			Chunk string `path:"chunk,optional"`
 		}
 		_ = httpx.ParsePath(r, &path)
 		read := func(v any) bool {
@@ -168,7 +170,11 @@ func weknoraHandler(s *svc.ServiceContext, action string) http.HandlerFunc {
 			finish(v, e)
 		case "list":
 			v, e := wk.Bases(ctx)
-			finish(map[string]any{"list": v, "engine": "WeKnora", "version": "v0.8.2"}, e)
+			if e != nil {
+				finish(nil, e)
+				return
+			}
+			finish(map[string]any{"list": v, "engine": "WeKnora", "version": wk.Client.Version(ctx)}, nil)
 		case "create":
 			var v struct {
 				Name        string `json:"name"`
@@ -226,6 +232,9 @@ func weknoraHandler(s *svc.ServiceContext, action string) http.HandlerFunc {
 			finish(v, e)
 		case "chunks":
 			v, e := wk.Chunks(ctx, path.KB, path.Doc, page)
+			finish(v, e)
+		case "chunk":
+			v, e := wk.Chunk(ctx, path.KB, path.Doc, path.Chunk)
 			finish(v, e)
 		case "policy":
 			var p weknora.Policy

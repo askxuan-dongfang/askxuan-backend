@@ -12,6 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -35,15 +36,18 @@ type Entry struct {
 	EmbeddingModel string `json:"embeddingModel" db:"embedding_model"`
 }
 type Hit struct {
-	Citation int     `json:"citation,omitempty"`
-	ID       string  `json:"id"`
-	Title    string  `json:"title"`
-	Text     string  `json:"text"`
-	Source   string  `json:"source"`
-	Locator  string  `json:"locator"`
-	Revision int64   `json:"revision"`
-	Hash     string  `json:"sha256"`
-	Score    float64 `json:"score"`
+	Citation    int     `json:"citation,omitempty"`
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	Text        string  `json:"text"`
+	Source      string  `json:"source"`
+	Locator     string  `json:"locator"`
+	Revision    int64   `json:"revision"`
+	Hash        string  `json:"sha256"`
+	Score       float64 `json:"score"`
+	DocumentID  string  `json:"documentId,omitempty"`
+	ChunkID     string  `json:"chunkId,omitempty"`
+	ChunkNumber int     `json:"chunkNumber,omitempty"`
 }
 type Result struct {
 	Retrieval    *RetrievalPolicy `json:"retrieval,omitempty"`
@@ -54,6 +58,19 @@ type Result struct {
 	Hits         []Hit            `json:"hits"`
 	Note         string           `json:"note"`
 }
+
+// NumberHits keeps citation numbers stable across searches within a single run.
+func (r *Result) NumberHits(numbers map[string]int) {
+	for i := range r.Hits {
+		hit := &r.Hits[i]
+		key := hit.ID + "\x00" + hit.Hash + "\x00" + strconv.FormatInt(hit.Revision, 10)
+		if numbers[key] == 0 {
+			numbers[key] = len(numbers) + 1
+		}
+		hit.Citation = numbers[key]
+	}
+}
+
 type Embedder interface {
 	Embed(context.Context, string) ([]float64, error)
 	Identity() string

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -50,9 +51,19 @@ type Document struct {
 	Policy      Policy          `json:"policy"`
 }
 type Chunk struct {
-	ID      string `json:"id"`
-	Content string `json:"content"`
-	Index   int    `json:"chunk_index"`
+	ID             string          `json:"id"`
+	Content        string          `json:"content"`
+	Index          int             `json:"chunk_index"`
+	SourceLocators []SourceLocator `json:"source_locators,omitempty"`
+}
+type SourceLocator struct {
+	Type     string `json:"type"`
+	Page     int    `json:"page,omitempty"`
+	Block    int    `json:"block,omitempty"`
+	Slide    int    `json:"slide,omitempty"`
+	Sheet    string `json:"sheet,omitempty"`
+	RowStart int    `json:"row_start,omitempty"`
+	RowEnd   int    `json:"row_end,omitempty"`
 }
 type Page[T any] struct {
 	List  []T `json:"list"`
@@ -326,6 +337,26 @@ func (s *Service) Chunks(ctx context.Context, kb, id string, page int) (Page[Chu
 	out.Total = env.Total
 	return out, e
 }
+func (s *Service) Chunk(ctx context.Context, kb, docID, chunkID string) (Chunk, error) {
+	if !validID(chunkID) {
+		return Chunk{}, ErrInput
+	}
+	if _, err := s.document(ctx, kb, docID); err != nil {
+		return Chunk{}, err
+	}
+	result, err := decode[struct {
+		Chunk
+		DocumentID string `json:"knowledge_id"`
+		BaseID     string `json:"knowledge_base_id"`
+	}](s.Client.json(ctx, http.MethodGet, "/chunks/by-id/"+chunkID, nil))
+	if err != nil {
+		return Chunk{}, err
+	}
+	if result.ID != chunkID || result.DocumentID != docID || result.BaseID != kb {
+		return Chunk{}, ErrInput
+	}
+	return result.Chunk, nil
+}
 func (s *Service) Policy(ctx context.Context, p Policy, actor string) error {
 	d, e := s.document(ctx, p.BaseID, p.ID)
 	if e != nil {
@@ -497,7 +528,12 @@ func (s *Service) Search(ctx context.Context, q string, ids []string) (knowledge
 		}
 		text := string(txt)
 		hash := sha256.Sum256([]byte(text))
-		out.Hits = append(out.Hits, knowledge.Hit{ID: "weknora:" + h.ID, Title: h.Title, Text: text, Source: p.Source, Locator: fmt.Sprintf("知识库 %s · 文档 %s · 分块 %d", b.Name, h.KnowledgeID, h.Index+1), Revision: p.Revision, Hash: hex.EncodeToString(hash[:]), Score: h.Score})
+		out.Hits = append(out.Hits, knowledge.Hit{
+			ID: "weknora:" + h.ID, Title: h.Title, Text: text, Source: p.Source,
+			Locator:  fmt.Sprintf("知识库 %s · 文档 %s · 分块 %d", b.Name, h.KnowledgeID, h.Index+1),
+			Revision: p.Revision, Hash: hex.EncodeToString(hash[:]), Score: h.Score,
+			DocumentID: h.KnowledgeID, ChunkID: h.ID, ChunkNumber: h.Index + 1,
+		})
 	}
 
 	sort.SliceStable(out.Hits, func(i, j int) bool { return out.Hits[i].Score > out.Hits[j].Score })
