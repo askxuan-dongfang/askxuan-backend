@@ -343,6 +343,30 @@ jobs:
           ARTIFACT_SHA256: ${{ needs.publish-images.outputs.sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/artifact_pointer.py | python3 scripts/ci/verify_pull.py backend
+  verify-weknora-storage:
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.verify_pull == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aacc5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Tencent/WeKnora
+          ref: 71c32af9273482e0dad013d0e3bea2f4d719516c
+          path: weknora-upstream
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            migrations/versioned
+      - name: Rehearse the ParadeDB upgrade on synthetic knowledge data
+        working-directory: weknora-upstream
+        run: |
+          # Match AskXuan's old extension and the exact target image in deploy/weknora/compose.yaml.
+          sed -i \
+            -e 's/v0\.22\.2-pg17/v0.22.6-pg17/g' \
+            -e "s/'0\.22\.2'/'0.22.6'/g" \
+            -e 's#paradedb/paradedb:v0\.25\.11-pg17#paradedb/paradedb@sha256:78d65750f0f88a56548526201bcab9910f83b90fe929cdbf979890f3f80b0f95#' \
+            scripts/test_paradedb_upgrade.py
+          python3 scripts/test_paradedb_upgrade.py --output-dir "$RUNNER_TEMP/weknora-storage"
   recover-package:
     if: github.event_name == 'workflow_dispatch' && inputs.recovery == true && github.ref == 'refs/heads/main' && vars.ECS_DEPLOY_ENABLED == 'true'
     needs: [test, vet, wallet-mysql, review-mysql, cash-wallet-mysql, growth-mysql, directory-mysql, diy-publication-mysql, diy-modeling-mysql, ai-report-wallet-mysql, account-system-mysql]
