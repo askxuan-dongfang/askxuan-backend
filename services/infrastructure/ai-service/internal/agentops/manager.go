@@ -418,6 +418,7 @@ func (m *Manager) CancelDebug(ctx context.Context, actor, id string) error {
 	return nil
 }
 func (m *Manager) execute(t *debugTask, interrupt, reply string) {
+	started := time.Now()
 	t.mu.Lock()
 	d := t.run
 	d.Events = append([]Event{}, d.Events...)
@@ -438,26 +439,44 @@ func (m *Manager) execute(t *debugTask, interrupt, reply string) {
 		}
 	}
 	var eventMu sync.Mutex
-	event := func(stage, label string) {
+	record := func(entry Event) {
 		eventMu.Lock()
 		defer eventMu.Unlock()
-		d.Events = append(d.Events, Event{Stage: stage, Label: label, At: time.Now().UTC().Format(time.RFC3339Nano)})
+		entry.At = time.Now().UTC().Format(time.RFC3339Nano)
+		d.Events = append(d.Events, entry)
 		persist()
 	}
+	event := func(stage, label string) { record(Event{Stage: stage, Label: label}) }
 	event("accepted", "已固定草稿与模型配置")
 	var err error
 	if d.Kind == "harness" {
-		event("running", "用户端 Harness 执行中 · 使用草稿的技能、知识库与检索策略")
+		event("running", "已加载草稿的技能与检索策略")
 		err = m.liveExecution(ctx, t, &d, askagent.Hooks{
-			Stage: func(stage string) error { event(stage, "Harness："+stage); return nil },
-			Call: func(_ context.Context, server, name, _ string, call func() (string, error)) (string, error) {
-				event("tool_running", "正在调用："+server+" / "+name)
-				result, e := call()
-				if e != nil {
-					event("tool_failed", "工具未完成："+name)
-				} else {
-					event("tool_completed", "工具完成："+name)
+			Stage: func(stage string) error {
+				label := stage
+				switch stage {
+				case "planning":
+					label = "调用模型"
+				case "tool_running":
+					label = "检查计算资料"
+				case "retrying":
+					label = "调整模型推理预算后重试"
+				case "reading_report":
+					label = "检查报告来源"
 				}
+				event(stage, label)
+				return nil
+			},
+			Call: func(_ context.Context, server, name, _ string, call func() (string, error)) (string, error) {
+				record(Event{Stage: "tool_running", Label: "正在调用工具", Server: server, Tool: name})
+				began := time.Now()
+				result, e := call()
+				elapsed := time.Since(began).Milliseconds()
+				entry := Event{Stage: "tool_completed", Label: "工具已返回", Server: server, Tool: name, LatencyMS: &elapsed}
+				if e != nil {
+					entry.Stage, entry.Label = "tool_failed", "工具调用失败"
+				}
+				record(entry)
 				return result, e
 			},
 		}, true)
@@ -481,6 +500,11 @@ func (m *Manager) execute(t *debugTask, interrupt, reply string) {
 	} else {
 		err = m.classic(ctx, t, &d, event)
 	}
+	elapsed := time.Since(started).Milliseconds()
+	if d.LatencyMS != nil {
+		elapsed += *d.LatencyMS
+	}
+	d.LatencyMS = &elapsed
 	if err != nil {
 		d.Status = "failed"
 		d.Result = ""
@@ -490,7 +514,11 @@ func (m *Manager) execute(t *debugTask, interrupt, reply string) {
 	} else if d.Status != "awaiting_input" {
 		d.Status = "completed"
 		d.InterruptID = ""
-		event("completed", "执行完成")
+		if d.ClarificationSkillCode != "" {
+			event("clarification", "需要补充资料")
+		} else {
+			event("completed", "执行完成")
+		}
 	}
 	finalCtx, finalCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer finalCancel()

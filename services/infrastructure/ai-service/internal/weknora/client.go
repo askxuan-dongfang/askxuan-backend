@@ -1,4 +1,4 @@
-// Package weknora adapts the pinned v0.8.2 engine without exposing its credentials or API surface.
+// Package weknora adapts the knowledge engine without exposing its credentials or API surface.
 package weknora
 
 import (
@@ -62,6 +62,22 @@ func FromEnv() *Client {
 	}
 	return c
 }
+
+func (c *Client) Version(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var info struct {
+		Data struct {
+			Version string `json:"version"`
+		} `json:"data"`
+	}
+	body, err := c.raw(ctx, http.MethodGet, "/system/info", nil, "")
+	if err != nil || json.Unmarshal(body, &info) != nil || info.Data.Version == "" || info.Data.Version == "unknown" {
+		return ""
+	}
+	return "v" + strings.TrimPrefix(info.Data.Version, "v")
+}
+
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, contentType string) (Envelope, error) {
 	var out Envelope
 	b, e := c.raw(ctx, method, path, body, contentType)

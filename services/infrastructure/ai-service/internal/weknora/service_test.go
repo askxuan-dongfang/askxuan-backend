@@ -3,6 +3,7 @@ package weknora
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -14,6 +15,7 @@ import (
 
 const kbID = "22222222-2222-4222-8222-222222222222"
 const docID = "33333333-3333-4333-8333-333333333333"
+const chunkID = "44444444-4444-4444-8444-444444444444"
 
 var baseCols = []string{"id", "name", "description", "enabled", "revision"}
 var docCols = []string{"id", "base_id", "source", "enabled", "revision"}
@@ -33,7 +35,7 @@ func TestRetrievalScopeAndRevocation(t *testing.T) {
 				if len(q.IDs) != 1 || q.IDs[0] != docID || !q.Skip {
 					t.Error("retrieval broadened")
 				}
-				json.NewEncoder(w).Encode(map[string]any{"success": true, "data": []map[string]any{{"id": "chunk-ok", "knowledge_id": docID, "content": "测试原文", "score": 0.9}, {"id": "foreign", "knowledge_id": "outside", "content": "private"}}})
+				json.NewEncoder(w).Encode(map[string]any{"success": true, "data": []map[string]any{{"id": chunkID, "knowledge_id": docID, "content": "测试原文", "score": 0.9, "chunk_index": 4}, {"id": "foreign", "knowledge_id": "outside", "content": "private"}}})
 			}))
 			defer server.Close()
 			c, _ := New(server.URL, "private", "embedding")
@@ -51,7 +53,8 @@ func TestRetrievalScopeAndRevocation(t *testing.T) {
 			if revoked && len(out.Hits) != 0 {
 				t.Fatal("revoked content leaked")
 			}
-			if !revoked && (len(out.Hits) != 1 || out.Hits[0].Source != "测试出处" || len(out.Hits[0].Hash) != 64) {
+			if !revoked && (len(out.Hits) != 1 || out.Hits[0].Source != "测试出处" || len(out.Hits[0].Hash) != 64 ||
+				out.Hits[0].DocumentID != docID || out.Hits[0].ChunkID != chunkID || out.Hits[0].ChunkNumber != 5) {
 				t.Fatalf("unexpected citations: %+v", out)
 			}
 			if e = m.ExpectationsWereMet(); e != nil {
@@ -60,6 +63,66 @@ func TestRetrievalScopeAndRevocation(t *testing.T) {
 		})
 	}
 }
+func TestChunkRejectsForeignDocumentAndKeepsSourceLocation(t *testing.T) {
+	for _, owner := range []string{docID, "different-document"} {
+		t.Run(owner, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				var data any
+				switch r.URL.Path {
+				case "/api/v1/knowledge/" + docID:
+					data = Document{ID: docID, BaseID: kbID}
+				case "/api/v1/chunks/by-id/" + chunkID:
+					data = map[string]any{"id": chunkID, "knowledge_id": owner, "knowledge_base_id": kbID,
+						"content": "测试原文", "chunk_index": 4, "source_locators": []map[string]any{{"type": "pdf", "page": 9}}}
+				default:
+					t.Error("unexpected engine path: " + r.URL.Path)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
+			}))
+			defer server.Close()
+			c, _ := New(server.URL, "private", "embedding")
+			db, m, _ := sqlmock.New()
+			defer db.Close()
+			s := &Service{DB: sqlx.NewSqlConnFromDB(db), Client: c}
+			m.ExpectQuery("SELECT id,name,description,enabled,revision FROM ai_knowledge_base WHERE").WithArgs(kbID).WillReturnRows(sqlmock.NewRows(baseCols).AddRow(kbID, "测试库", "", false, 1))
+			m.ExpectQuery("SELECT id,base_id,source,enabled,revision").WithArgs(kbID).WillReturnRows(sqlmock.NewRows(docCols).AddRow(docID, kbID, "测试出处", false, 1))
+			result, err := s.Chunk(context.Background(), kbID, docID, chunkID)
+			if owner != docID {
+				if !errors.Is(err, ErrInput) || result.Content != "" {
+					t.Fatalf("foreign chunk exposed: %+v %v", result, err)
+				}
+			} else if err != nil || result.Content != "测试原文" || len(result.SourceLocators) != 1 || result.SourceLocators[0].Page != 9 {
+				t.Fatalf("missing citation context: %+v %v", result, err)
+			}
+			if err := m.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestClientShowsRunningEngineVersion(t *testing.T) {
+	for _, tc := range []struct{ body, version string }{
+		{`{"code":0,"data":{"version":"0.9.1","commit_id":"not-needed"}}`, "v0.9.1"},
+		{`{"code":0,"data":{"version":"v0.8.2"}}`, "v0.8.2"},
+		{`{"code":0,"data":{"version":"unknown"}}`, ""},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/system/info" || r.Header.Get("X-API-Key") != "private" {
+				t.Error("unexpected system info request")
+			}
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		c, _ := New(server.URL, "private", "embedding")
+		got := c.Version(context.Background())
+		server.Close()
+		if got != tc.version {
+			t.Errorf("got %q, want %q", got, tc.version)
+		}
+	}
+}
+
 func TestEmptyScopeNeverSearches(t *testing.T) {
 	out, e := (&Service{}).Search(context.Background(), "问题", nil)
 	if e != nil || len(out.Hits) != 0 {

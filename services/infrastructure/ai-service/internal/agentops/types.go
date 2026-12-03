@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/askxuan/ai-service/internal/agent"
+	"github.com/askxuan/ai-service/internal/askagent"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
 )
@@ -102,29 +103,55 @@ type Workspace struct {
 	Rollout            Rollout       `json:"rollout"`
 }
 type Event struct {
-	Stage string `json:"stage"`
-	Label string `json:"label"`
-	At    string `json:"at"`
+	Stage     string `json:"stage"`
+	Label     string `json:"label"`
+	At        string `json:"at"`
+	Server    string `json:"server,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	LatencyMS *int64 `json:"latencyMs,omitempty"`
+}
+
+type DebugCitation struct {
+	Citation int    `json:"citation"`
+	Title    string `json:"title"`
+	Source   string `json:"source"`
+	Locator  string `json:"locator"`
+}
+type DebugKnowledgeSearch struct {
+	Mode         string `json:"mode"`
+	HitCount     int    `json:"hitCount"`
+	Failed       bool   `json:"failed,omitempty"`
+	RerankStatus string `json:"rerankStatus,omitempty"`
+	GraphStatus  string `json:"graphStatus,omitempty"`
+}
+type DebugKnowledge struct {
+	Searches  []DebugKnowledgeSearch `json:"searches"`
+	Citations []DebugCitation        `json:"citations"`
 }
 type DebugRun struct {
-	ID               string  `json:"id"`
-	Actor            string  `json:"actor"`
-	Revision         int64   `json:"revision"`
-	ProviderRevision int64   `json:"providerRevision"`
-	Kind             string  `json:"kind"`
-	SkillCode        string  `json:"skillCode"`
-	Model            string  `json:"model"`
-	Status           string  `json:"status"`
-	Result           string  `json:"result"`
-	Clarification    string  `json:"clarification"`
-	InterruptID      string  `json:"interruptId"`
-	Error            string  `json:"error"`
-	Events           []Event `json:"events"`
-	ModelAttempts    int     `json:"modelAttempts"`
-	ToolAttempts     int     `json:"toolAttempts"`
-	PromptTokens     *int    `json:"promptTokens"`
-	CompletionTokens *int    `json:"completionTokens"`
-	StartedAt        string  `json:"startedAt"`
+	ID                     string                 `json:"id"`
+	Actor                  string                 `json:"actor"`
+	Revision               int64                  `json:"revision"`
+	ProviderRevision       int64                  `json:"providerRevision"`
+	Kind                   string                 `json:"kind"`
+	SkillCode              string                 `json:"skillCode"`
+	Model                  string                 `json:"model"`
+	Status                 string                 `json:"status"`
+	Result                 string                 `json:"result"`
+	Clarification          string                 `json:"clarification"`
+	InterruptID            string                 `json:"interruptId"`
+	Error                  string                 `json:"error"`
+	Events                 []Event                `json:"events"`
+	ModelAttempts          int                    `json:"modelAttempts"`
+	ToolAttempts           int                    `json:"toolAttempts"`
+	PromptTokens           *int                   `json:"promptTokens"`
+	CompletionTokens       *int                   `json:"completionTokens"`
+	StartedAt              string                 `json:"startedAt"`
+	LatencyMS              *int64                 `json:"latencyMs,omitempty"`
+	Context                *askagent.ContextStats `json:"context,omitempty"`
+	Knowledge              *DebugKnowledge        `json:"knowledge,omitempty"`
+	ClarificationSkillCode string                 `json:"clarificationSkillCode,omitempty"`
+	ClarificationFields    []agent.Field          `json:"clarificationFields,omitempty"`
 }
 type Repository interface {
 	State(context.Context) (State, error)
