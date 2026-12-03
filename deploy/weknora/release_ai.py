@@ -10,6 +10,7 @@ lock=open(base/'ci/publish.lock','a');fcntl.flock(lock,fcntl.LOCK_EX)
 def run(args):return subprocess.check_output(args,stderr=subprocess.STDOUT)
 loader=importlib.machinery.SourceFileLoader('receiver','/usr/local/sbin/askxuan-ci-receiver');spec=importlib.util.spec_from_loader(loader.name,loader);receiver=importlib.util.module_from_spec(spec);loader.exec_module(receiver)
 c=json.loads(run(['docker','inspect','askxuan-ai-service']))[0]
+weknora_image=run(['docker','inspect','--format','{{.Config.Image}}','askxuan-weknora']).decode().strip()
 (backup/'inspect-before.json').write_text(json.dumps(c));(backup/'ci-state-before.json').write_bytes((base/'ci/state.json').read_bytes())
 assert (base/'backups/weknora-20260930/MIGRATED').exists()
 image='askxuan/ai-service:'+release
@@ -35,5 +36,5 @@ except Exception:
  run(['docker','compose','-p','askxuan','-f',str(rollback),'up','-d','--no-deps','--no-build','ai-service']);print('AI rolled back');raise
 state=json.loads((base/'ci/state.json').read_text());state['components']['backend/ai']={'input':input_hash,'sources':{'backend':sha},'release':release};state['last_release']=release
 receiver.atomic_json(base/'ci/state.json',state)
-(candidate/'release.txt').write_text('ai_service='+sha+'\nrelease='+release+'\nweknora=v0.8.2\n');(candidate/'DEPLOYED').write_text('health passed; business smoke pending\n')
+(candidate/'release.txt').write_text('ai_service='+sha+'\nrelease='+release+'\nweknora_image='+weknora_image+'\n');(candidate/'DEPLOYED').write_text('health passed; business smoke pending\n')
 print(json.dumps({'deployed':release,'sha':sha,'health':'healthy','rollback':str(rollback)}))
