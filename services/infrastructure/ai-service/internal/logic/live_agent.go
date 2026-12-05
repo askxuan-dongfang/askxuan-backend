@@ -71,6 +71,12 @@ func liveContext(messages []*model.AIMessage, pendingID int64, limit int, report
 				}
 			}
 			if !(len(facts) > 0 && m.Content == "我已确认补充资料，请继续刚才的问题" && in.Question != "") {
+				if in.Question != "" {
+					in.PlatformHistory = append(in.PlatformHistory, in.Question)
+					if len(in.PlatformHistory) > 3 {
+						in.PlatformHistory = in.PlatformHistory[1:]
+					}
+				}
 				in.Question = m.Content
 			}
 			history = append(history, schema.UserMessage(m.Content))
@@ -230,6 +236,7 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 		return e
 	}
 	in.ReasoningFallback = provider.ReasoningFallbackOptions(s.Provider, req.ThinkingEnabled, req.Model)
+	in.PlatformLookup = platformLookup(s)
 	references := &referenceSnapshots{}
 	bindReferences(s, &in, session.UserId, references.observe)
 	if in.WebSearchRequested && s.WebSearchEnabled && s.AIConfig.WebSearch.Ready() {
@@ -255,15 +262,19 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 	if e != nil {
 		return e
 	}
-	metadata, _ := json.Marshal(map[string]any{"_agent": map[string]any{"runtime": "harness", "modelCalls": out.ModelCalls, "toolCalls": out.ToolCalls, "clarification": out.Clarification, "context": out.Context, "references": references.snapshot()}})
-	if _, e = s.DB.ExecCtx(ctx, "UPDATE ai_message SET input_json=CAST(? AS JSON) WHERE id=? AND session_id=? AND role='assistant'", string(metadata), pending.Id, session.Id); e != nil {
+	state := map[string]any{"runtime": "harness", "modelCalls": out.ModelCalls, "toolCalls": out.ToolCalls, "clarification": out.Clarification, "context": out.Context, "references": references.snapshot()}
+	if len(out.Recommendations) > 0 {
+		state["recommendations"] = out.Recommendations
+	}
+	metadata, e := json.Marshal(map[string]any{"_agent": state})
+	if e != nil {
 		return e
 	}
 	reason := "agent_stop"
 	if out.Clarification != nil {
 		reason = "agent_awaiting_input"
 	}
-	if e = s.ConversationModel.CompleteMessage(ctx, pending.Id, model.CompletionMeta{Content: out.Text, Provider: s.Provider.Name(), Model: out.Usage.Model, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens, CostMicros: usage.CostMicros, FinishReason: reason}); e != nil {
+	if e = s.ConversationModel.CompleteMessage(ctx, pending.Id, model.CompletionMeta{Content: out.Text, InputJSON: string(metadata), Provider: s.Provider.Name(), Model: out.Usage.Model, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens, CostMicros: usage.CostMicros, FinishReason: reason}); e != nil {
 		return e
 	}
 	if e = s.RunModel.Complete(ctx, run.Id, out.Usage.ReasoningTokens, out.Usage.Model); e != nil {
