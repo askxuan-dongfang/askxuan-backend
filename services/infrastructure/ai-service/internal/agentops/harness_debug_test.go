@@ -13,6 +13,7 @@ import (
 	"github.com/askxuan/ai-service/internal/config"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 )
@@ -216,5 +217,73 @@ func TestDebugMCPRejectsInvalidConfig(t *testing.T) {
 	}}
 	if _, err := c.Call(context.Background(), "invalid", "{}"); err == nil {
 		t.Fatal("invalid config accepted")
+	}
+}
+
+func TestPlatformDebugUsesFrozenDraftAndReturnsVerifiedBookingCard(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			modelCalls := 0
+			transport := debugTransport(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/models") {
+					fmt.Fprint(w, `{"data":[{"id":"fixture"}]}`)
+					return
+				}
+				var request struct{ Tools []json.RawMessage }
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				delta := map[string]any{"role": "assistant", "content": "请按已核实的场次查看。"}
+				reason := "stop"
+				modelCalls++
+				if modelCalls == 1 {
+					raw, _ := json.Marshal(request.Tools)
+					if strings.Contains(string(raw), askagent.PlatformToolName) != enabled || strings.Contains(string(raw), "unknown-hint") {
+						t.Errorf("draft policy was not applied to model tools: %s", raw)
+					}
+					if enabled {
+						if !strings.Contains(string(raw), "approved-hint") {
+							t.Error("enabled draft guidance was missing")
+						}
+						delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "c1", "type": "function", "function": map[string]string{"name": askagent.PlatformToolName, "arguments": `{"kind":"temple_service","keyword":"祈福","region":"杭州"}`}}}}
+						reason = "tool_calls"
+					}
+				}
+				chunk, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": reason}}})
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+			})
+			p := provider.NewOpenAICompatible("https://models.example", "fixture", "fixture", "")
+			p.SetHTTPClient(&http.Client{Transport: transport})
+			p.UseStandardParameters()
+			repo := &debugCapture{}
+			lookups := 0
+			m := Manager{Repo: repo, PlatformCatalog: func(_ context.Context, frozen Frozen, _ *settings.Snapshot, q platformcatalog.Constraints) (platformcatalog.Result, error) {
+				lookups++
+				if !frozen.Config.PlatformCapabilities[0].Enabled || q.Kind != "temple_service" || q.Date != "2026-12-07" || q.Period != "pm" || q.Region != "杭州" {
+					t.Errorf("wrong frozen policy or live lookup input: %+v", q)
+				}
+				candidate := platformcatalog.Candidate{Kind: q.Kind, ID: "T001:S002", Title: "祈福", Detail: "可约场次", TempleID: "T001", ServiceCode: "S002", Date: q.Date, SlotCode: "PM"}
+				return platformcatalog.Result{Status: platformcatalog.Ready, Items: []platformcatalog.Candidate{candidate}}, nil
+			}}
+			m.execute(&debugTask{
+				question: "杭州2026年12月7日下午有可预约的祈福场次吗？", inputs: map[string]any{},
+				run: DebugRun{Kind: "harness", Model: "fixture", SkillCode: "general", Status: "running"},
+				frozen: Frozen{
+					Config: Config{MaxOutputTokens: 1024, PlatformCapabilities: []platformcatalog.CapabilityPolicy{
+						{Code: "temple_service", Enabled: enabled, Guidance: "approved-hint"},
+						{Code: "temple", Enabled: false, Guidance: "unknown-hint"},
+					}},
+					Skills: []model.AISkill{{Code: "general", Name: "日常问事", Status: "enabled", InputSchema: `{"fields":[]}`, ToolConfig: `{"enabled":false}`}},
+				},
+				snapshot: &settings.Snapshot{Config: config.AIConf{MaxInputChars: 4000, MaxOutputTokens: 1024, ContextWindow: 32768}, Provider: p, Models: provider.NewCatalog(p)},
+			}, "", "")
+			if repo.last.Status != "completed" || (len(repo.last.Recommendations) == 1) != enabled || (lookups == 1) != enabled {
+				t.Fatalf("draft policy did not gate persisted debug cards: %+v lookups=%d", repo.last, lookups)
+			}
+			if enabled && (repo.last.Recommendations[0].SlotCode != "PM" || repo.last.Recommendations[0].ServiceCode != "S002" || repo.last.Recommendations[0].TempleID != "T001") {
+				t.Fatalf("missing verified booking target: %+v", repo.last.Recommendations[0])
+			}
+		})
 	}
 }

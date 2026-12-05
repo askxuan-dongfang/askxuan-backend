@@ -202,3 +202,47 @@ func TestPlatformDIYWithoutWristSizeCanReturnOnlyTheEditorEntry(t *testing.T) {
 		t.Fatalf("invalid DIY fallback: %+v %v", tool.items, err)
 	}
 }
+
+func TestPlatformPolicyHidesAndBlocksDisabledKinds(t *testing.T) {
+	var calls int
+	input := Input{
+		Question: "杭州明天下午有可预约的祈福场次吗，也推荐几个寺院？",
+		PlatformCapabilities: []platformcatalog.CapabilityPolicy{
+			{Code: "temple", Enabled: false, Guidance: "disabled guidance"},
+			{Code: "temple_service", Enabled: true, Guidance: "verified booking guidance"},
+		},
+		PlatformLookup: func(_ context.Context, query platformcatalog.Constraints) (platformcatalog.Result, error) {
+			calls++
+			if query.Kind != "temple_service" || query.Date != "2026-12-06" || query.Period != "pm" || query.Region != "杭州" || query.Keyword != "祈福" {
+				t.Fatalf("unexpected verified query: %+v", query)
+			}
+			return platformcatalog.Result{Status: platformcatalog.Ready, Items: []platformcatalog.Candidate{
+				{Kind: "temple_service", ID: "T001:S002", Title: "祈福", Detail: "14:00", TempleID: "T001", ServiceCode: "S002", Date: query.Date, SlotCode: "PM"},
+			}}, nil
+		},
+	}
+	now := time.Date(2026, 12, 5, 3, 0, 0, 0, time.UTC)
+	tool := platformTurn(input, Hooks{}, now)
+	if tool == nil || !slices.Equal(tool.kinds, []string{"temple_service"}) {
+		t.Fatalf("disabled kinds leaked into model choice: %+v", tool)
+	}
+	info, err := tool.Info(context.Background())
+	if err != nil || !strings.Contains(info.Desc, "verified booking guidance") || strings.Contains(info.Desc, "disabled guidance") || strings.Contains(info.Desc, "temple（") {
+		t.Fatalf("invalid tool metadata: %+v %v", info, err)
+	}
+	if out, err := tool.InvokableRun(context.Background(), `{"kind":"temple"}`); err != nil || !strings.Contains(out, "invalid_constraints") || calls != 0 {
+		t.Fatalf("disabled platform kind executed: %s %v", out, err)
+	}
+	out, err := tool.InvokableRun(context.Background(), `{"kind":"temple_service","keyword":"祈福","region":"杭州"}`)
+	if err != nil || calls != 1 || len(tool.items) != 1 || tool.items[0].SlotCode != "PM" || tool.items[0].TempleID != "T001" || !strings.Contains(out, "14:00") {
+		t.Fatalf("verified booking retained no activatable card: %s %+v %v", out, tool.items, err)
+	}
+	input.PlatformCapabilities = []platformcatalog.CapabilityPolicy{}
+	if platformTurn(input, Hooks{}, now) != nil {
+		t.Fatal("empty registry exposed a catalog tool")
+	}
+	input.PlatformCapabilities = nil
+	if tool := platformTurn(input, Hooks{}, now); tool == nil || !slices.Contains(tool.kinds, "temple") || !slices.Contains(tool.kinds, "temple_service") {
+		t.Fatal("legacy request lost its existing platform capabilities")
+	}
+}

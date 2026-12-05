@@ -237,6 +237,7 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 	}
 	in.ReasoningFallback = provider.ReasoningFallbackOptions(s.Provider, req.ThinkingEnabled, req.Model)
 	in.PlatformLookup = platformLookup(s)
+	in.PlatformCapabilities = s.PublishedAgent.PlatformPolicy()
 	references := &referenceSnapshots{}
 	bindReferences(s, &in, session.UserId, references.observe)
 	if in.WebSearchRequested && s.WebSearchEnabled && s.AIConfig.WebSearch.Ready() {

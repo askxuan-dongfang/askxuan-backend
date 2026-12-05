@@ -12,6 +12,7 @@ import (
 	"github.com/askxuan/ai-service/internal/askagent"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 )
 
 var (
@@ -33,18 +34,27 @@ type SkillPolicy struct {
 	UseTool bool   `json:"useTool"`
 }
 type Config struct {
-	WebSearchEnabled bool                      `json:"webSearchEnabled"`
-	Retrieval        knowledge.RetrievalPolicy `json:"retrieval"`
-	KnowledgeBaseIDs []string                  `json:"knowledgeBaseIds"`
-	KnowledgeEnabled bool                      `json:"knowledgeEnabled"`
-	MemoryEnabled    bool                      `json:"memoryEnabled"`
-	Name             string                    `json:"name"`
-	Instruction      string                    `json:"instruction"`
-	Model            string                    `json:"model"`
-	MaxOutputTokens  int                       `json:"maxOutputTokens"`
-	Skills           []SkillPolicy             `json:"skills"`
-	Topics           []TopicPolicy             `json:"topics,omitempty"`
-	Evaluation       []EvaluationCase          `json:"evaluation"`
+	PlatformCapabilities []platformcatalog.CapabilityPolicy `json:"platformCapabilities"`
+	WebSearchEnabled     bool                               `json:"webSearchEnabled"`
+	Retrieval            knowledge.RetrievalPolicy          `json:"retrieval"`
+	KnowledgeBaseIDs     []string                           `json:"knowledgeBaseIds"`
+	KnowledgeEnabled     bool                               `json:"knowledgeEnabled"`
+	MemoryEnabled        bool                               `json:"memoryEnabled"`
+	Name                 string                             `json:"name"`
+	Instruction          string                             `json:"instruction"`
+	Model                string                             `json:"model"`
+	MaxOutputTokens      int                                `json:"maxOutputTokens"`
+	Skills               []SkillPolicy                      `json:"skills"`
+	Topics               []TopicPolicy                      `json:"topics,omitempty"`
+	Evaluation           []EvaluationCase                   `json:"evaluation"`
+}
+
+// PlatformPolicy is nil for the original runtime and legacy revisions.
+func (c *Config) PlatformPolicy() []platformcatalog.CapabilityPolicy {
+	if c == nil {
+		return nil
+	}
+	return c.PlatformCapabilities
 }
 
 // Frozen includes the reviewed input/tool contracts, not just editable prompts.
@@ -90,17 +100,18 @@ type SkillInfo struct {
 type Workspace struct {
 	RuntimeMode string `json:"runtimeMode"`
 	State
-	DraftSaved         bool          `json:"draftSaved"`
-	Draft              Config        `json:"draft"`
-	Catalog            []SkillInfo   `json:"catalog"`
-	TopicCatalog       []ReportTopic `json:"topicCatalog"`
-	Active             *Config       `json:"active"`
-	Versions           []Version     `json:"versions"`
-	Audit              []Audit       `json:"audit"`
-	Tested             bool          `json:"tested"`
-	LiveEnabled        bool          `json:"liveEnabled"`
-	PersistentRecovery bool          `json:"persistentRecovery"`
-	Rollout            Rollout       `json:"rollout"`
+	DraftSaved         bool                         `json:"draftSaved"`
+	Draft              Config                       `json:"draft"`
+	Catalog            []SkillInfo                  `json:"catalog"`
+	PlatformCatalog    []platformcatalog.Capability `json:"platformCatalog"`
+	TopicCatalog       []ReportTopic                `json:"topicCatalog"`
+	Active             *Config                      `json:"active"`
+	Versions           []Version                    `json:"versions"`
+	Audit              []Audit                      `json:"audit"`
+	Tested             bool                         `json:"tested"`
+	LiveEnabled        bool                         `json:"liveEnabled"`
+	PersistentRecovery bool                         `json:"persistentRecovery"`
+	Rollout            Rollout                      `json:"rollout"`
 }
 type Event struct {
 	Stage     string `json:"stage"`
@@ -130,29 +141,30 @@ type DebugKnowledge struct {
 }
 type DebugRun struct {
 	skillToolUsed          bool
-	ID                     string                 `json:"id"`
-	Actor                  string                 `json:"actor"`
-	Revision               int64                  `json:"revision"`
-	ProviderRevision       int64                  `json:"providerRevision"`
-	Kind                   string                 `json:"kind"`
-	SkillCode              string                 `json:"skillCode"`
-	Model                  string                 `json:"model"`
-	Status                 string                 `json:"status"`
-	Result                 string                 `json:"result"`
-	Clarification          string                 `json:"clarification"`
-	InterruptID            string                 `json:"interruptId"`
-	Error                  string                 `json:"error"`
-	Events                 []Event                `json:"events"`
-	ModelAttempts          int                    `json:"modelAttempts"`
-	ToolAttempts           int                    `json:"toolAttempts"`
-	PromptTokens           *int                   `json:"promptTokens"`
-	CompletionTokens       *int                   `json:"completionTokens"`
-	StartedAt              string                 `json:"startedAt"`
-	LatencyMS              *int64                 `json:"latencyMs,omitempty"`
-	Context                *askagent.ContextStats `json:"context,omitempty"`
-	Knowledge              *DebugKnowledge        `json:"knowledge,omitempty"`
-	ClarificationSkillCode string                 `json:"clarificationSkillCode,omitempty"`
-	ClarificationFields    []agent.Field          `json:"clarificationFields,omitempty"`
+	ID                     string                      `json:"id"`
+	Actor                  string                      `json:"actor"`
+	Revision               int64                       `json:"revision"`
+	ProviderRevision       int64                       `json:"providerRevision"`
+	Kind                   string                      `json:"kind"`
+	SkillCode              string                      `json:"skillCode"`
+	Model                  string                      `json:"model"`
+	Status                 string                      `json:"status"`
+	Result                 string                      `json:"result"`
+	Clarification          string                      `json:"clarification"`
+	InterruptID            string                      `json:"interruptId"`
+	Error                  string                      `json:"error"`
+	Events                 []Event                     `json:"events"`
+	ModelAttempts          int                         `json:"modelAttempts"`
+	ToolAttempts           int                         `json:"toolAttempts"`
+	PromptTokens           *int                        `json:"promptTokens"`
+	CompletionTokens       *int                        `json:"completionTokens"`
+	StartedAt              string                      `json:"startedAt"`
+	LatencyMS              *int64                      `json:"latencyMs,omitempty"`
+	Context                *askagent.ContextStats      `json:"context,omitempty"`
+	Knowledge              *DebugKnowledge             `json:"knowledge,omitempty"`
+	ClarificationSkillCode string                      `json:"clarificationSkillCode,omitempty"`
+	ClarificationFields    []agent.Field               `json:"clarificationFields,omitempty"`
+	Recommendations        []platformcatalog.Candidate `json:"recommendations,omitempty"`
 }
 type Repository interface {
 	State(context.Context) (State, error)
@@ -177,6 +189,11 @@ func Default(skills []*model.AISkill) Config {
 	return c
 }
 func Freeze(c Config, catalog []*model.AISkill) (Frozen, error) {
+	policies, err := platformcatalog.NormalizeCapabilityPolicies(c.PlatformCapabilities)
+	if err != nil {
+		return Frozen{}, invalid(err.Error())
+	}
+	c.PlatformCapabilities = policies
 	if !c.Retrieval.Valid() {
 		return Frozen{}, invalid("检索数量或重排配置无效")
 	}
@@ -253,6 +270,10 @@ func Decode(raw string) (Frozen, error) {
 	var f Frozen
 	err := json.Unmarshal([]byte(raw), &f)
 	if err != nil || f.Config.Name == "" || len(f.Skills) == 0 {
+		return Frozen{}, ErrUnavailable
+	}
+	f.Config.PlatformCapabilities, err = platformcatalog.NormalizeCapabilityPolicies(f.Config.PlatformCapabilities)
+	if err != nil {
 		return Frozen{}, ErrUnavailable
 	}
 	return f, nil

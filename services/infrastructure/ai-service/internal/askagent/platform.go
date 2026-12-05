@@ -19,19 +19,20 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const PlatformToolName = "lookup_platform_catalog"
+const PlatformToolName = platformcatalog.LookupToolName
 const platformCallLimit = 3
 const platformCardLimit = 5
 
 type platformTool struct {
-	lookup platformcatalog.LookupFunc
-	hooks  Hooks
-	scopes []string
-	kinds  []string
-	now    time.Time
-	mu     sync.Mutex
-	calls  int
-	items  []platformcatalog.Candidate
+	lookup      platformcatalog.LookupFunc
+	hooks       Hooks
+	scopes      []string
+	kinds       []string
+	description string
+	now         time.Time
+	mu          sync.Mutex
+	calls       int
+	items       []platformcatalog.Candidate
 }
 
 func hasPlatformWords(text string, words ...string) bool {
@@ -86,7 +87,26 @@ func platformTurn(input Input, hooks Hooks, now time.Time) *platformTool {
 	if len(kinds) == 0 {
 		return nil
 	}
-	return &platformTool{lookup: input.PlatformLookup, hooks: hooks, scopes: scopes, kinds: kinds, now: now.In(time.FixedZone("CST", 8*3600))}
+	available := platformcatalog.EnabledCapabilities(input.PlatformCapabilities)
+	var description strings.Builder
+	description.WriteString("按用户明确要求读取问玄平台目录。一次一个类别，最多三次。只返回可查看的候选，不能预约或购买。")
+	enabled := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		i := slices.IndexFunc(available, func(capability platformcatalog.Capability) bool { return capability.Code == kind })
+		if i < 0 {
+			continue
+		}
+		enabled = append(enabled, kind)
+		capability := available[i]
+		description.WriteString("\n" + kind + "（" + capability.Name + "）：" + capability.Description + "例：" + capability.Example)
+		if p := slices.IndexFunc(input.PlatformCapabilities, func(policy platformcatalog.CapabilityPolicy) bool { return policy.Code == kind }); p >= 0 && input.PlatformCapabilities[p].Guidance != "" {
+			description.WriteString(" 使用指引：" + input.PlatformCapabilities[p].Guidance)
+		}
+	}
+	if len(enabled) == 0 {
+		return nil
+	}
+	return &platformTool{lookup: input.PlatformLookup, hooks: hooks, scopes: scopes, kinds: enabled, description: description.String(), now: now.In(time.FixedZone("CST", 8*3600))}
 }
 
 func platformKinds(scope string) []string {
@@ -124,17 +144,30 @@ func platformKinds(scope string) []string {
 }
 
 func (t *platformTool) Info(context.Context) (*schema.ToolInfo, error) {
+	description := t.description + "\n价格上限、预约时间、尺寸与风格由平台从已确认的要求提取。"
+	params := map[string]*schema.ParameterInfo{
+		"kind":    {Type: schema.String, Required: true, Enum: t.kinds},
+		"keyword": {Type: schema.String, Desc: "简短照录用户明确指定的公开类别或名称。只说找这一类时留空。不要写完整问题、私人姓名或出生信息。"},
+	}
+	if slices.Contains(t.kinds, "diy_editor") {
+		params["keyword"].Desc += "搭配方案只填指定材料（如黑曜石）。"
+		description += "\n用户要求自己做或搭配时，优先查询可编辑的手串方案。"
+	}
+	if slices.Contains(t.kinds, "temple") || slices.Contains(t.kinds, "temple_service") || slices.Contains(t.kinds, "master") {
+		params["region"] = &schema.ParameterInfo{Type: schema.String, Desc: "用户明确选定的城市或省份。不要发送街道、详细地址或经纬度。"}
+	}
+	if slices.Contains(t.kinds, "temple_service") {
+		params["templeId"] = &schema.ParameterInfo{Type: schema.String, Desc: "仅当用户明确输入公开寺院编号时使用。"}
+		params["templeName"] = &schema.ParameterInfo{Type: schema.String, Desc: "简短照录用户明确指定的寺院名称；这时用 keyword 填指定服务名称。"}
+		params["serviceCode"] = &schema.ParameterInfo{Type: schema.String, Desc: "仅当用户明确输入公开服务编号时使用。"}
+	}
+	if slices.Contains(t.kinds, "product") {
+		description += "\n标为体验商品时说明页面提供模拟体验。"
+	}
 	return &schema.ToolInfo{
-		Name: PlatformToolName,
-		Desc: "按用户明确要求读取问玄平台目录。temple 为寺院，temple_service 为寺院服务或可约时段，master 为可咨询师傅，product 为商城商品，diy_design 为公开 DIY 作品，diy_editor 为手串搭配方案和编辑入口（要求自己做或搭配时优先），topic 为专题报告。一次一个类别，最多三次；价格上限、预约日期与时段、DIY 腕围及风格由平台提取。只返回可查看的候选，不能预约或购买。标为体验商品时说明页面提供模拟体验。",
-		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
-			"kind":        {Type: schema.String, Required: true, Enum: t.kinds},
-			"keyword":     {Type: schema.String, Desc: "简短照录明确指定的商品类别、寺院名、服务名、人员公开称谓或专题名。只说找寺院、时段、师傅、商品或专题时留空。查询 DIY 搭配方案时仅填写指定材料（如黑曜石），没有就留空。不要写完整问题、私人姓名或出生信息。"},
-			"region":      {Type: schema.String, Desc: "用户本轮明确选定的城市或省份，用于寺院、服务或师傅；不发送街道、详细地址或经纬度。"},
-			"templeId":    {Type: schema.String, Desc: "仅寺院服务使用，且用户须明确输入公开寺院编号。"},
-			"templeName":  {Type: schema.String, Desc: "仅寺院服务使用，简短照录用户明确指定的寺院名称；这时用 keyword 填指定服务名称。"},
-			"serviceCode": {Type: schema.String, Desc: "仅寺院服务使用，且用户本轮须明确输入公开服务编号。"},
-		}),
+		Name:        PlatformToolName,
+		Desc:        description,
+		ParamsOneOf: schema.NewParamsOneOfByParams(params),
 	}, nil
 }
 

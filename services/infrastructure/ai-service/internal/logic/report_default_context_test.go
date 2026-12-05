@@ -49,7 +49,7 @@ func TestReportDreamUsesDefaultContext(t *testing.T) {
 		}
 		return string(raw)
 	}
-	skill := &model.AISkill{Code: "dream", Name: "周公解梦", Status: model.SkillStatusEnabled, InputSchema: field("input_schema"), PromptTemplate: field("prompt_template"), ToolConfig: field("tool_config")}
+	skill := &model.AISkill{Code: "dream", Name: "周公解梦", Description: field("description"), Status: model.SkillStatusEnabled, InputSchema: field("input_schema"), PromptTemplate: field("prompt_template"), ToolConfig: field("tool_config")}
 	productSeed, err := os.ReadFile("../../../../../scripts/db/20260929_ai_report_document.sql")
 	if err != nil {
 		t.Fatal(err)

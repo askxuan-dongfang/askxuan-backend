@@ -9,6 +9,7 @@ import (
 
 	"github.com/askxuan/ai-service/internal/logic"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/ai-service/internal/types"
@@ -34,6 +35,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/api/v1/ai/capabilities", Handler: capabilitiesHandler(svcCtx)},
+		{Method: http.MethodGet, Path: "/api/v1/ai/platform-capabilities", Handler: platformCapabilitiesHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/models", Handler: modelListHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/skills", Handler: skillListHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/api/v1/ai/sessions", Handler: sessionCreateHandler(svcCtx)},
@@ -332,7 +334,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 
 func resolveUserID(r *http.Request, requested string) (string, error) {
 	// Customer-owned AI data must not collide with administrator/master numeric IDs.
-	for _, base := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory"} {
+	for _, base := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
 		if (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) && r.Header.Get("X-User-Type") != "user" {
 			return "", common.ErrRoleForbidden
 		}
@@ -396,5 +398,26 @@ func capabilitiesHandler(s *svc.ServiceContext) http.HandlerFunc {
 		}
 		available := runtime.AIConfig.HarnessEnabled && runtime.WebSearchEnabled && runtime.AIConfig.WebSearch.Ready()
 		respond(w, map[string]any{"webSearchAvailable": available}, nil)
+	}
+}
+
+func platformCapabilitiesHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		user, err := resolveUserID(r, "")
+		if err != nil {
+			common.JsonError(w, err)
+			return
+		}
+		runtime, err := s.Runtime().AskRuntimeFor(r.Context(), user)
+		if err != nil {
+			common.JsonError(w, common.NewBizError(50301, "智能体配置暂不可用"))
+			return
+		}
+		list := []platformcatalog.Capability{}
+		if runtime.AIConfig.HarnessEnabled && runtime.PlatformCatalog != nil {
+			list = platformcatalog.EnabledCapabilities(runtime.PublishedAgent.PlatformPolicy())
+		}
+		respond(w, types.AIPlatformCapabilitiesResp{Version: runtime.AgentVersion, List: list}, nil)
 	}
 }
