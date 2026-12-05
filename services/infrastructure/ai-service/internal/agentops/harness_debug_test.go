@@ -90,14 +90,14 @@ func TestHarnessDebugSharesRuntimeAndClarificationGate(t *testing.T) {
 				t.Fatalf("missing runtime result/usage: %+v %v", d, err)
 			}
 			if missing {
-				if d.Clarification == "" || d.ClarificationSkillCode != "bazi" || len(d.ClarificationFields) == 0 || !strings.Contains(d.Result, "重新试运行") || d.InterruptID != "" || mcp.calls != 0 {
+				if d.Clarification == "" || d.ClarificationSkillCode != "bazi" || len(d.ClarificationFields) == 0 || !strings.Contains(d.Result, "重新试运行") || d.InterruptID != "" || mcp.calls != 0 || d.skillToolUsed {
 					t.Fatalf("missing input was not safely surfaced: %+v", d)
 				}
 				calls = 0
 				if err = manager.liveEvaluation(context.Background(), task, &DebugRun{Model: "fixture", SkillCode: "bazi"}); err == nil {
 					t.Fatal("evaluation accepted unresolved clarification")
 				}
-			} else if d.Result == "" || traces != 1 || mcp.calls != 1 || d.ModelAttempts != 2 {
+			} else if d.Result == "" || traces != 1 || mcp.calls != 1 || d.ModelAttempts != 2 || !d.skillToolUsed {
 				t.Fatalf("not a real model/tool loop: %+v traces=%d calls=%d", d, traces, mcp.calls)
 			}
 		})

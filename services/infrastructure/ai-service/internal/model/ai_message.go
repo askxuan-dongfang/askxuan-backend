@@ -41,6 +41,7 @@ type AIMessage struct {
 
 type CompletionMeta struct {
 	Content          string
+	InputJSON        string
 	PromptTokens     int
 	CompletionTokens int
 	Provider         string

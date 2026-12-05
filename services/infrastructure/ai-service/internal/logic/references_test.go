@@ -53,7 +53,7 @@ func TestKnowledgeReferencesSurviveRepeatSearchAndMessageSerialization(t *testin
 		t.Fatal("lost source evidence, duplicated reference, or exposed memory")
 	}
 	raw, _ := json.Marshal(map[string]any{"_agent": map[string]any{"runtime": "harness", "references": refs}})
-	message := toTypesMessage(model.AIMessage{Role: "assistant", InputJSON: string(raw)})
+	message := toTypesMessage(model.AIMessage{Role: model.RoleAssistant, Status: model.MessageStatusCompleted, InputJSON: string(raw)})
 	var persisted []knowledge.Hit
 	if message.Agent == nil || json.Unmarshal(message.Agent.References, &persisted) != nil || len(persisted) != 2 || persisted[1].Citation != 2 {
 		t.Fatal("customer response lost the persisted sources")

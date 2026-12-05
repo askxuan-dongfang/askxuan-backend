@@ -91,7 +91,7 @@ func ReportProducts(ctx context.Context, s *svc.ServiceContext) ([]ReportProduct
 	if err != nil {
 		return nil, err
 	}
-	if s.AgentVersion > 0 {
+	if s.AgentVersion > 0 || s.PublishedAgent != nil {
 		skills, err := s.SkillModel.List(ctx, model.SkillStatusEnabled)
 		if err != nil {
 			return nil, err

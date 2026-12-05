@@ -101,12 +101,34 @@ type (
         UserId string `form:"userId,optional"`
     }
 
+    AIDiyPlan {
+        WristSizeMM int `json:"wristSizeMm"`
+        BudgetCents int `json:"budgetCents,omitempty"`
+        MaterialIDs []int64 `json:"materialIds"`
+        CordID int64 `json:"cordId"`
+        EstimateCents int `json:"estimateCents"`
+    }
+
+    AIRecommendation {
+        Kind string `json:"kind"`
+        ID string `json:"id"`
+        Title string `json:"title"`
+        Detail string `json:"detail"`
+        TempleID string `json:"templeId,omitempty"`
+        ServiceCode string `json:"serviceCode,omitempty"`
+        Date string `json:"date,omitempty"`
+        SlotCode string `json:"slotCode,omitempty"`
+        Diy *AIDiyPlan `json:"diy,omitempty"`
+    }
+
     AIAgentState {
- Context interface{} `json:"context,omitempty"`
+        Context interface{} `json:"context,omitempty"`
         Runtime string `json:"runtime"`
         ModelCalls int `json:"modelCalls"`
         ToolCalls int `json:"toolCalls"`
         Clarification interface{} `json:"clarification,omitempty"`
+        References interface{} `json:"references,omitempty"`
+        Recommendations []AIRecommendation `json:"recommendations,omitempty"`
     }
 
     AIMessage {

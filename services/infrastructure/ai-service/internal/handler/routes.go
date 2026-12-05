@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/askxuan/ai-service/internal/logic"
+	"github.com/askxuan/ai-service/internal/model"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/ai-service/internal/types"
@@ -295,11 +296,17 @@ func messageStreamHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			}
 			switch message.Status {
 			case "completed":
-				writeSSE(w, flusher, "done", map[string]interface{}{
+				payload := map[string]interface{}{
 					"messageId": message.Id, "content": message.Content, "status": message.Status,
 					"promptTokens": message.PromptTokens, "completionTokens": message.CompletionTokens,
 					"provider": message.Provider, "model": message.Model, "costMicros": message.CostMicros, "runId": message.RunId, "stage": message.Stage,
-				})
+				}
+				if message.Role == model.RoleAssistant {
+					if agent := types.AssistantAgentState(message.InputJSON); agent != nil {
+						payload["agent"] = agent
+					}
+				}
+				writeSSE(w, flusher, "done", payload)
 				return
 			case "failed":
 				writeSSE(w, flusher, "error", map[string]interface{}{"messageId": message.Id, "message": message.ErrorMessage, "retryable": true})

@@ -129,6 +129,7 @@ type DebugKnowledge struct {
 	Citations []DebugCitation        `json:"citations"`
 }
 type DebugRun struct {
+	skillToolUsed          bool
 	ID                     string                 `json:"id"`
 	Actor                  string                 `json:"actor"`
 	Revision               int64                  `json:"revision"`

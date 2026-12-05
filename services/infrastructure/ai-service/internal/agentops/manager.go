@@ -13,6 +13,7 @@ import (
 	"github.com/askxuan/ai-service/internal/einopoc"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/cloudwego/eino/components/tool"
@@ -24,6 +25,7 @@ const SafetyInstruction = "你提供的是文化与生活参考，不替代医�
 type Manager struct {
 	ValidateRetrieval func(context.Context, knowledge.RetrievalPolicy, []string) error
 	References        *knowledge.Store
+	PlatformCatalog   func(context.Context, Frozen, *settings.Snapshot, platformcatalog.Constraints) (platformcatalog.Result, error)
 	RuntimeMode       string
 	Repo              Repository
 	Skills            model.SkillModel
@@ -475,6 +477,15 @@ func (m *Manager) execute(t *debugTask, interrupt, reply string) {
 				entry := Event{Stage: "tool_completed", Label: "工具已返回", Server: server, Tool: name, LatencyMS: &elapsed}
 				if e != nil {
 					entry.Stage, entry.Label = "tool_failed", "工具调用失败"
+				} else if name == askagent.PlatformToolName {
+					switch result {
+					case platformcatalog.Unavailable:
+						entry.Stage, entry.Label = "tool_failed", "平台目录暂不可用"
+					case platformcatalog.Degraded:
+						entry.Label = "已查询目录，部分结果待核实"
+					case platformcatalog.Ready:
+						entry.Label = "已查询平台目录"
+					}
 				}
 				record(entry)
 				return result, e
