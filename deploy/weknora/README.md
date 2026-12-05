@@ -1,6 +1,6 @@
 # 问玄 WeKnora 知识服务
 
-固定 WeKnora v0.8.2，源码 `3e8b0bfc80b845b2d4b2ed683994748741450a97`，MIT。config.yaml 源自同一版本，LICENSE.upstream 保留原许可。标准部署包含应用、ParadeDB PostgreSQL 17（pgvector/BM25）、Redis、DocReader、本地中文 FastEmbed。应用只绑定回环 18085，并接入 askxuan-net；数据库、队列、解析器不公开端口。
+固定 WeKnora v0.9.1，源码 `71c32af9273482e0dad013d0e3bea2f4d719516c`。`LICENSE.upstream` 保留上游 MIT 许可。Compose 固定应用、DocReader 和 ParadeDB v0.25.11-pg17 镜像摘要。应用绑定回环 18085 和 `askxuan-net`，数据库、Redis 和 DocReader 无宿主机端口。[上游版本说明](https://github.com/Tencent/WeKnora/releases/tag/v0.9.1)
 
 应用与 DocReader 镜像按生产摘要固定。GitHub Actions 的后端镜像发布同时管理这两个镜像、内网许可、`config.yaml` 与 `builtin_models.yaml`。服务器使用原知识服务 Compose 项目，只更新本次变化的组件，并保存联合回滚配置。[发布接收器说明](../../scripts/ci/README.md#weknora-in-the-backend-image-release)
 
@@ -25,6 +25,66 @@ MySQL 保存库登记、文档审核和操作审计；WeKnora 保存文件、分
 ## 回滚与备份
 
 先关闭智能体知识开关，回滚 AI 镜像与管理台静态资源。数据库迁移只新增表，回滚时保留。分别备份 MySQL 策略/审计、PostgreSQL、文件卷和私有配置；两边缺失不能只靠一份向量索引恢复。停用 Compose 不带 `-v`，不得删除持久卷。
+
+### v0.8.2 存量引擎升级
+
+这次变更同时升级 PostgreSQL 扩展。生产发布接收器只自动换同数据兼容的 App 和 DocReader 镜像，需要先在维护窗口完成迁移和运行时接管，随后再放行常规后端发布。接收器在提交后端、Web 或 H5 发布事务前独占 `/opt/askxuan/ci/publish.lock`，且要求至少 3 GiB 可用空间。迁移使用同一把锁，等待任何在途事务先完成，迁移锁释放后再触发接收器。暂停知识导入、审核等写入，等待文档和 Wiki 任务结束。先核对生产镜像、卷名、空闲磁盘、已登记的扩展及可恢复的服务器备份。[上游 ParadeDB 存量库升级](https://github.com/Tencent/WeKnora/blob/v0.9.1/website-docs/01-getting-started/06-paradedb-upgrade.md)
+
+1. 从已审核提交准备 `compose.yaml`，提前拉取三个固定摘要。保留生产 `.env`、Compose、配置文件以及 AI 绑定所用私有环境，备份目录仅允许服务器运维读取。停 App 和 DocReader 后，以旧 Postgres 导出 `pg_dumpall` 到卷之外，核对备份非空。停 Postgres、Redis 和 Neo4j 后再复制卷。
+2. 把 `postgres`、`redis`、`files`、`neo4j` 复制到带统一后缀的新卷，保留原卷。`reader-tmp` 是解析中转目录，新卷可以为空。向保留原密钥的 `.env` 添加 `WEKNORA_VOLUME_SUFFIX=-v091-20261204`，安装审核版 Compose。对照 `docker compose -p askxuan-knowledge config --volumes`、各容器实际挂载以及备份，确认旧卷保持原样。
+3. 先启动新 PostgreSQL，保持 App 停止。对安装了相关扩展的每个数据库执行对应 `ALTER EXTENSION`。确认 `pg_search` 和 `paradedb.version_info()` 均为 0.25.11，`vector` 为 0.8.4。然后启动 Redis、Neo4j、DocReader 及 App。使用既有服务账号检查 `/api/v1/system/info` 的引擎、解析器及迁移状态，确认版本为 0.9.1、数据库版本为 137、无 dirty 或 failed。用现有已审核资料验证关键词和向量命中、分块与源文档，核对嵌入模型、Wiki、图谱、AI 内网桥接、既有鉴权，再复验一份本次新导入的资料。
+4. 验收通过后恢复写入，保留旧版本恢复材料，随后让常规后端发布接收器登记已运行的镜像和配置。失败时保持写入暂停，停止新 App、DocReader 和数据库，恢复原 Compose、`.env` 和挂载，再启动原版本。扩展迁移后的卷只供新版本使用，恢复原版请挂回原卷。写入恢复后如需回退，先处理切换后新增资料及审核记录的迁移。
+
+卷复制可使用已经在运行的旧 Postgres 镜像作为工具。以下命令在旧存储停止后执行。示例的后缀必须和 `.env` 一致，并先以实际挂载核对 `from`。
+
+```sh
+project=askxuan-knowledge
+suffix=-v091-20261204
+copy_image=paradedb/paradedb:v0.22.6-pg17
+for item in postgres redis files neo4j; do
+  from="${project}_${item}"
+  to="${from}${suffix}"
+  docker volume inspect "$from" >/dev/null || exit 1
+  docker volume create --label "com.docker.compose.project=$project" \
+    --label "com.docker.compose.volume=$item" "$to" || exit 1
+  docker run --rm --network none --user 0:0 --entrypoint sh \
+    --mount "type=volume,source=$from,target=/old,readonly" \
+    --mount "type=volume,source=$to,target=/new" "$copy_image" \
+    -ec 'test -z "$(ls -A /new)"; cp -a /old/. /new/; chown --reference=/old /new; chmod --reference=/old /new' || exit 1
+done
+```
+
+运行时 Compose 位于 `/opt/askxuan/runtime/weknora-20260930/deploy/weknora/compose.yaml`。备份和切换命令在同一个 root shell 内执行。使用审核版 Compose 完成镜像预拉取后，再锁住运行时目录的修改和容器切换。
+
+```bash
+exec 9>>/opt/askxuan/ci/publish.lock
+flock -x 9
+cd /opt/askxuan/runtime/weknora-20260930/deploy/weknora
+compose=(docker compose --env-file .env -p askxuan-knowledge -f compose.yaml)
+umask 077
+backup=$(mktemp -d /opt/askxuan/backups/weknora-v091.XXXXXX)
+install -m 600 .env compose.yaml config.yaml builtin_models.yaml "$backup/"
+"${compose[@]}" stop -t 90 app docreader
+"${compose[@]}" exec -T postgres sh -ec 'pg_dumpall -U "$POSTGRES_USER"' > "$backup/weknora.sql"
+test -s "$backup/weknora.sql"
+"${compose[@]}" stop -t 90 postgres redis neo4j
+```
+
+完成上述卷复制后添加后缀，原子安装审核版 Compose，再执行以下命令。扩展查询针对问玄专用数据库，若还有其他库装有同类扩展，逐个升级已安装的扩展。
+
+```bash
+"${compose[@]}" up -d --no-deps --no-build --pull never --wait postgres
+"${compose[@]}" exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+ALTER EXTENSION pg_search UPDATE;
+ALTER EXTENSION vector UPDATE;
+SELECT extname, extversion FROM pg_extension WHERE extname IN ('pg_search', 'vector');
+SELECT * FROM paradedb.version_info();
+SQL
+"${compose[@]}" up -d --no-deps --no-build --pull never --wait redis neo4j docreader
+"${compose[@]}" up -d --no-deps --no-build --pull never --wait app
+```
+
+验收期间维持发布锁。切回旧版本时，先用新 Compose 停止 App、DocReader、PostgreSQL、Redis 和 Neo4j，再恢复备份中的原 Compose、`.env` 和两份配置。用已保留的旧镜像与原卷先启存储、后启 App。验收完成或回退确认后退出维护 shell，常规发布接收器将继续使用它自己的锁。
 
 ## 范围
 
