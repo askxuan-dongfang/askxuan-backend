@@ -131,6 +131,21 @@ type (
         Recommendations []AIRecommendation `json:"recommendations,omitempty"`
     }
 
+    AIPlatformCapability {
+        Code string `json:"code"`
+        Name string `json:"name"`
+        Description string `json:"description"`
+        ToolName string `json:"toolName"`
+        Destination string `json:"destination"`
+        Example string `json:"example"`
+    }
+
+    // The logged-in customer's current Harness version. This route only lists capabilities.
+    AIPlatformCapabilitiesResp {
+        Version int64 `json:"version"`
+        List []AIPlatformCapability `json:"list"`
+    }
+
     AIMessage {
         Agent *AIAgentState `json:"agent,omitempty"`
         Id        int64  `json:"id"`
@@ -268,6 +283,9 @@ type (
     prefix: /api/v1/ai
 )
 service ai-service {
+    @handler platformCapabilities
+    get /platform-capabilities returns (AIPlatformCapabilitiesResp)
+
     @handler modelList
     get /models returns (AIModelListResp)
 

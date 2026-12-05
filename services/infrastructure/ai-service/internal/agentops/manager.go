@@ -63,7 +63,7 @@ func (m *Manager) Workspace(ctx context.Context) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, ErrUnavailable
 	}
-	w := Workspace{RuntimeMode: m.RuntimeMode, State: s, Draft: Default(catalog), Catalog: []SkillInfo{}, LiveEnabled: m.LiveEnabled, PersistentRecovery: m.checkpoints != nil}
+	w := Workspace{RuntimeMode: m.RuntimeMode, State: s, Draft: Default(catalog), Catalog: []SkillInfo{}, PlatformCatalog: platformcatalog.Capabilities(), LiveEnabled: m.LiveEnabled, PersistentRecovery: m.checkpoints != nil}
 	w.DraftSaved = s.Draft != ""
 	if s.Draft != "" {
 		f, e := Decode(s.Draft)

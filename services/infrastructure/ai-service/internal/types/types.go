@@ -107,6 +107,11 @@ type AIAgentState struct {
 	Recommendations []platformcatalog.Candidate `json:"recommendations,omitempty"`
 }
 
+type AIPlatformCapabilitiesResp struct {
+	Version int64                        `json:"version"`
+	List    []platformcatalog.Capability `json:"list"`
+}
+
 func AssistantAgentState(inputJSON string) *AIAgentState {
 	var state struct {
 		Agent *AIAgentState `json:"_agent"`
