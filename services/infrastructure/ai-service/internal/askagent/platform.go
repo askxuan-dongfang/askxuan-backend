@@ -71,7 +71,9 @@ func platformTurn(input Input, hooks Hooks, now time.Time) *platformTool {
 			continue
 		}
 		before := platformKinds(previous)
-		if len(before) == 0 || slices.ContainsFunc(before, func(kind string) bool { return slices.Contains(kinds, kind) }) {
+		if len(before) == 0 || slices.ContainsFunc(before, func(kind string) bool {
+			return slices.Contains(kinds, kind) || (kind == "temple" && slices.Contains(kinds, "temple_service"))
+		}) {
 			scopes = append(scopes, previous)
 			continue
 		}
@@ -90,7 +92,8 @@ func platformTurn(input Input, hooks Hooks, now time.Time) *platformTool {
 func platformKinds(scope string) []string {
 	making := hasPlatformWords(scope, "搭配", "设计", "設計", "想做", "帮我做", "幫我做", "给我做", "給我做", "做一串", "做一条", "做一條", "串一个", "串一個", "自制", "自製", "design", "make a") &&
 		hasPlatformWords(scope, "手串", "手链", "手鏈", "佛珠", "珠子", "串珠", "一串", "bracelet", "beads")
-	if (!making && !hasPlatformWords(scope, "推荐", "推薦", "哪里", "哪裡", "哪儿", "哪些", "哪个", "哪個", "哪位", "找", "附近", "周边", "周邊", "有没有", "有沒有", "预约", "預約", "下单", "下單", "想买", "想買", "想去", "预算", "預算", "试戴", "試戴", "帮我做", "幫我做", "想做", "给我做", "給我做", "生成", "挑", "看看", "能不能", "可以吗", "可以嗎", "recommend", "find", "book", "buy", "design", "available", "where")) ||
+	askingAvailability := strings.Contains(scope, "有") && (strings.HasSuffix(scope, "吗") || strings.HasSuffix(scope, "嗎"))
+	if (!making && !askingAvailability && !hasPlatformWords(scope, "推荐", "推薦", "哪里", "哪裡", "哪儿", "哪些", "哪个", "哪個", "哪位", "找", "附近", "周边", "周邊", "有没有", "有沒有", "预约", "預約", "下单", "下單", "想买", "想買", "想去", "预算", "預算", "试戴", "試戴", "帮我做", "幫我做", "想做", "给我做", "給我做", "生成", "挑", "看看", "能不能", "可以吗", "可以嗎", "recommend", "find", "book", "buy", "design", "available", "where")) ||
 		hasPlatformWords(scope, "别推荐", "別推薦", "不要推荐", "不要推薦", "不用推荐", "不用推薦", "do not recommend", "don't recommend") {
 		return nil
 	}
@@ -98,7 +101,7 @@ func platformKinds(scope string) []string {
 	if hasPlatformWords(scope, "寺", "庙", "廟", "道观", "道觀", "白云观", "白雲觀", "雍和宫", "雍和宮", "temple") {
 		kinds = append(kinds, "temple")
 	}
-	if hasPlatformWords(scope, "祈福", "预约", "預約", "场次", "場次", "上香", "供灯", "供燈", "法事", "法会", "法會", "寺院服务", "寺院服務", "appointment", "ceremony", "service slot") &&
+	if hasPlatformWords(scope, "祈福", "预约", "預約", "场次", "場次", "时段", "時段", "上香", "供灯", "供燈", "法事", "法会", "法會", "寺院服务", "寺院服務", "appointment", "ceremony", "service slot") &&
 		(!hasPlatformWords(scope, "师傅", "師傅", "师父", "師父", "大师", "大師", "master") || slices.Contains(kinds, "temple")) {
 		kinds = append(kinds, "temple_service")
 	}
@@ -126,7 +129,7 @@ func (t *platformTool) Info(context.Context) (*schema.ToolInfo, error) {
 		Desc: "按用户明确要求读取问玄平台目录。temple 为寺院，temple_service 为寺院服务或可约时段，master 为可咨询师傅，product 为商城商品，diy_design 为公开 DIY 作品，diy_editor 为手串搭配方案和编辑入口（要求自己做或搭配时优先），topic 为专题报告。一次一个类别，最多三次；价格上限、预约日期与时段、DIY 腕围及风格由平台提取。只返回可查看的候选，不能预约或购买。标为体验商品时说明页面提供模拟体验。",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"kind":        {Type: schema.String, Required: true, Enum: t.kinds},
-			"keyword":     {Type: schema.String, Desc: "简短照录明确指定的商品类别、寺院名、人员公开称谓或专题。查询 DIY 搭配方案时仅填写指定材料（如黑曜石），没有就留空。不要写完整问题、私人姓名或出生信息。"},
+			"keyword":     {Type: schema.String, Desc: "简短照录明确指定的商品类别、寺院名、服务名、人员公开称谓或专题名。只说找寺院、时段、师傅、商品或专题时留空。查询 DIY 搭配方案时仅填写指定材料（如黑曜石），没有就留空。不要写完整问题、私人姓名或出生信息。"},
 			"region":      {Type: schema.String, Desc: "用户本轮明确选定的城市或省份，用于寺院、服务或师傅；不发送街道、详细地址或经纬度。"},
 			"templeId":    {Type: schema.String, Desc: "仅寺院服务使用，且用户须明确输入公开寺院编号。"},
 			"templeName":  {Type: schema.String, Desc: "仅寺院服务使用，简短照录用户明确指定的寺院名称；这时用 keyword 填指定服务名称。"},
@@ -235,6 +238,15 @@ func (t *platformTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		return invalid, nil
 	}
 	q := platformcatalog.Constraints{Kind: request.Kind}
+	genericKeyword := map[string][]string{
+		"temple":         {"寺庙", "寺廟", "寺院", "temple"},
+		"temple_service": {"寺院服务", "寺院服務", "场次", "場次", "时段", "時段", "service slot"},
+		"master":         {"师傅", "師傅", "大师", "大師", "master"},
+		"product":        {"商品", "在售商品", "商城", "product", "products"},
+		"diy_editor":     {"diy", "手串", "手链", "手鏈", "串珠", "珠子", "bracelet", "beads"},
+		"diy_design":     {"diy", "公开作品", "公開作品"},
+		"topic":          {"专题", "專題", "报告", "報告", "report"},
+	}
 	for spec, value := range map[string]string{"keyword": request.Keyword, "region": request.Region, "templeId": request.TempleID, "templeName": request.TempleName, "serviceCode": request.ServiceCode} {
 		value = strings.TrimSpace(norm.NFKC.String(value))
 		if value == "" {
@@ -246,7 +258,7 @@ func (t *platformTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		}
 		switch spec {
 		case "keyword":
-			if q.Kind == "diy_editor" && slices.Contains([]string{"diy", "手串", "手链", "手鏈", "串珠", "珠子", "bracelet", "beads"}, lower) {
+			if slices.Contains(genericKeyword[q.Kind], lower) {
 				continue
 			}
 			if !approvedPlatformKeyword(q.Kind, lower, t.scopes) {

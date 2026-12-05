@@ -97,6 +97,37 @@ func TestNaturalBraceletMakingRequestsDoNotStartWithShopping(t *testing.T) {
 	}
 }
 
+func TestTempleSearchCanContinueIntoAvailability(t *testing.T) {
+	var got platformcatalog.Constraints
+	lookup := func(_ context.Context, f platformcatalog.Constraints) (platformcatalog.Result, error) {
+		got = f
+		return platformcatalog.Result{Status: platformcatalog.Ready}, nil
+	}
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	input := Input{
+		Question:        "那明天下午有祈福场次吗？",
+		PlatformHistory: []string{"我想在北京找寺院"},
+		PlatformLookup:  lookup,
+	}
+	tool := platformTurn(input, Hooks{}, now)
+	if tool == nil {
+		t.Fatal("the availability question is part of the temple search")
+	}
+	out, err := tool.InvokableRun(context.Background(), `{"kind":"temple_service","keyword":"祈福","region":"北京"}`)
+	if err != nil || got.Region != "北京" || got.Keyword != "祈福" || got.Date != "2026-12-06" || got.Period != "pm" {
+		t.Fatalf("did not retain the temple search location: %+v, %s, %v", got, out, err)
+	}
+	input.Question = "商城有哪些在售商品？"
+	tool = platformTurn(input, Hooks{}, now)
+	if tool == nil {
+		t.Fatal("the generic shopping question should expose the catalog")
+	}
+	out, err = tool.InvokableRun(context.Background(), `{"kind":"product","keyword":"在售商品"}`)
+	if err != nil || got.Kind != "product" || got.Keyword != "" {
+		t.Fatalf("a category label should not filter product names: %+v, %s, %v", got, out, err)
+	}
+}
+
 func TestPlatformCatalogOutageCannotPublishRecordsAndRetriesAreBounded(t *testing.T) {
 	var calls int
 	lookup := func(_ context.Context, q platformcatalog.Constraints) (platformcatalog.Result, error) {
