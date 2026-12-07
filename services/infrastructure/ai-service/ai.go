@@ -8,6 +8,7 @@ import (
 	"github.com/askxuan/ai-service/internal/catalogjob"
 	"github.com/askxuan/ai-service/internal/config"
 	"github.com/askxuan/ai-service/internal/handler"
+	"github.com/askxuan/ai-service/internal/logic"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/svc"
 
@@ -30,6 +31,7 @@ func main() {
 	server.Use(handler.SafeRequestLog)
 
 	svcCtx := svc.NewServiceContext(c)
+	logic.WirePlatformCatalog(svcCtx)
 	handler.RegisterHandlers(server, svcCtx)
 
 	ctx, cancel := context.WithCancel(context.Background())

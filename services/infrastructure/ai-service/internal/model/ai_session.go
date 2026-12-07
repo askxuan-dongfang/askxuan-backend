@@ -182,7 +182,7 @@ func (m *conversationModel) UpdateMessageContent(ctx context.Context, id int64, 
 }
 func (m *conversationModel) CompleteMessage(ctx context.Context, id int64, meta CompletionMeta) error {
 	totalTokens := meta.PromptTokens + meta.CompletionTokens
-	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET content=?,tokens=?,prompt_tokens=?,completion_tokens=?,provider=?,model=?,cost_micros=?,finish_reason=?,status=?,stage='completed',error_message='' WHERE id=? AND role=?", meta.Content, totalTokens, meta.PromptTokens, meta.CompletionTokens, meta.Provider, meta.Model, meta.CostMicros, meta.FinishReason, MessageStatusCompleted, id, RoleAssistant)
+	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET content=?,input_json=CAST(NULLIF(?, '') AS JSON),tokens=?,prompt_tokens=?,completion_tokens=?,provider=?,model=?,cost_micros=?,finish_reason=?,status=?,stage='completed',error_message='' WHERE id=? AND role=?", meta.Content, meta.InputJSON, totalTokens, meta.PromptTokens, meta.CompletionTokens, meta.Provider, meta.Model, meta.CostMicros, meta.FinishReason, MessageStatusCompleted, id, RoleAssistant)
 	return err
 }
 func (m *conversationModel) FailMessage(ctx context.Context, id int64, message string) error {

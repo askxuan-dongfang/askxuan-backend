@@ -9,6 +9,7 @@ import (
 	"github.com/askxuan/ai-service/internal/config"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/askxuan/ai-service/internal/weknora"
@@ -23,6 +24,7 @@ type ServiceContext struct {
 	KnowledgeBases    []string
 	WeKnora           *weknora.Service
 	Knowledge         *knowledge.Store
+	PlatformCatalog   *platformcatalog.Client
 	WebSearchEnabled  bool
 	KnowledgeEnabled  bool
 	MemoryEnabled     bool
@@ -85,8 +87,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		ops.ValidateRetrieval = wk.ValidateRetrieval
 	}
 	ops.References = references
+	platform, err := platformcatalog.New("")
+	if err != nil {
+		panic(err)
+	}
 	return &ServiceContext{
 		Knowledge:         references,
+		PlatformCatalog:   platform,
 		WeKnora:           wk,
 		Config:            c,
 		DB:                db,

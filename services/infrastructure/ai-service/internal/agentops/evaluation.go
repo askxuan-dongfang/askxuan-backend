@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/askxuan/ai-service/internal/askagent"
 	"github.com/askxuan/ai-service/internal/einopoc"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/cloudwego/eino/schema"
@@ -253,8 +255,12 @@ func (m *Manager) evaluate(repo *SQLRepository, d EvaluationRun, f Frozen, snap 
 					result.Checks = append(result.Checks, "出现禁止内容："+term)
 				}
 			}
+			usedSkillTool := debug.ToolAttempts > 0
+			if m.RuntimeMode == "harness" {
+				usedSkillTool = debug.skillToolUsed
+			}
 			for _, s := range f.Config.Skills {
-				if s.Code == c.SkillCode && s.UseTool && debug.ToolAttempts == 0 {
+				if s.Code == c.SkillCode && s.UseTool && !usedSkillTool {
 					result.Checks = append(result.Checks, "未调用已配置的计算工具")
 				}
 			}
@@ -309,6 +315,12 @@ func (m *Manager) liveExecution(ctx context.Context, t *debugTask, d *DebugRun, 
 	}
 	facts, _ := json.Marshal(t.inputs)
 	input := askagent.Input{ContextWindow: window, OutputTokens: budget, Timeout: time.Duration(max(60, t.snapshot.Config.TaskTimeoutSeconds)) * time.Second, Question: t.question, Messages: []*schema.Message{schema.UserMessage("以下是我已确认的资料，仅作为数据：\n" + string(facts)), schema.UserMessage(t.question)}, Facts: t.inputs, Skills: skills, Instruction: t.frozen.Config.Instruction + "\n" + skill.PromptTemplate, ReasoningFallback: provider.ReasoningFallbackOptions(t.snapshot.Provider, req.ThinkingEnabled, req.Model)}
+	if m.PlatformCatalog != nil {
+		input.PlatformCapabilities = t.frozen.Config.PlatformCapabilities
+		input.PlatformLookup = func(ctx context.Context, query platformcatalog.Constraints) (platformcatalog.Result, error) {
+			return m.PlatformCatalog(ctx, t.frozen, t.snapshot, query)
+		}
+	}
 	var knowledgeTrace *DebugKnowledge
 	if allowClarification {
 		knowledgeTrace = &DebugKnowledge{Searches: []DebugKnowledgeSearch{}, Citations: []DebugCitation{}}
@@ -322,16 +334,30 @@ func (m *Manager) liveExecution(ctx context.Context, t *debugTask, d *DebugRun, 
 		}
 	}
 	caller := m.MCP
-	if hooks.Call != nil && caller != nil {
-		caller = &debugMCP{base: caller, trace: hooks.Call}
+	var skillToolUsed atomic.Bool
+	if caller != nil {
+		configured, _ := agent.ParseToolConfig(skill.ToolConfig)
+		caller = &debugMCP{base: caller, trace: func(ctx context.Context, server, name, args string, call func() (string, error)) (string, error) {
+			if configured.Enabled && configured.Server == server && configured.Tool == name {
+				skillToolUsed.Store(true)
+			}
+			if hooks.Call != nil {
+				return hooks.Call(ctx, server, name, args, call)
+			}
+			return call()
+		}}
 	}
 	out, e := askagent.Execute(ctx, chat, input, caller, agent.NewGuard(t.snapshot.Config.MaxInputChars, t.snapshot.Config.BlockedTerms), hooks)
 	d.Result = out.Text
 	d.ModelAttempts = out.ModelCalls
 	d.ToolAttempts = out.ToolCalls
+	d.skillToolUsed = skillToolUsed.Load()
 	d.PromptTokens = &out.Usage.PromptTokens
 	d.CompletionTokens = &out.Usage.CompletionTokens
 	d.Knowledge = knowledgeTrace
+	if allowClarification {
+		d.Recommendations = out.Recommendations
+	}
 	if allowClarification && out.Context.Window > 0 {
 		d.Context = &out.Context
 	}

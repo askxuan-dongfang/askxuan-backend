@@ -197,19 +197,17 @@ func toTypesSession(s model.AISession) types.AISession {
 	return types.AISession{Id: s.Id, SessionNo: s.SessionNo, UserId: s.UserId, SkillCode: s.SkillCode, SelectionMode: s.SelectionMode, SkillVersion: s.SkillVersion, Title: s.Title, Status: s.Status, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }
 func toTypesMessage(m model.AIMessage) types.AIMessage {
-	inputs := map[string]interface{}{}
-	_ = json.Unmarshal([]byte(m.InputJSON), &inputs)
+	var inputs map[string]interface{}
+	var agentState *types.AIAgentState
+	if m.Role != model.RoleAssistant {
+		_ = json.Unmarshal([]byte(m.InputJSON), &inputs)
+	} else if m.Status == model.MessageStatusCompleted {
+		agentState = types.AssistantAgentState(m.InputJSON)
+	}
 	attachments := []types.AIImageAttachment{}
 	_ = json.Unmarshal([]byte(m.AttachmentsJSON), &attachments)
-	var metadata struct {
-		Agent *types.AIAgentState `json:"_agent"`
-	}
-	if m.Role == model.RoleAssistant {
-		_ = json.Unmarshal([]byte(m.InputJSON), &metadata)
-		inputs = map[string]interface{}{}
-	}
 	return types.AIMessage{
-		Agent: metadata.Agent,
+		Agent: agentState,
 		Id:    m.Id, SessionId: m.SessionId, Role: m.Role, Content: m.Content, Inputs: inputs, Attachments: attachments, RunId: m.RunId, Stage: m.Stage,
 		Tokens: m.Tokens, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 		Provider: m.Provider, Model: m.Model, CostMicros: m.CostMicros, FinishReason: m.FinishReason,
