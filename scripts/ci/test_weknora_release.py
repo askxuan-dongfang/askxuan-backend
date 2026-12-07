@@ -1,4 +1,5 @@
 import copy
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -33,6 +34,45 @@ class WeKnoraReleaseTests(unittest.TestCase):
                                RELEASES=self.base / 'web')
         state.start()
         self.addCleanup(state.stop)
+
+    def test_failed_storage_copy_releases_only_new_volumes(self):
+        spec = importlib.util.spec_from_file_location('prepare_upgrade', SOURCE / 'prepare_upgrade.py')
+        upgrade = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upgrade)
+        project = 'know'
+        containers = []
+        for store, (service, destination) in upgrade.STORES.items():
+            if store == 'neo4j':
+                continue
+            containers.append({
+                'Image': 'original-image',
+                'Config': {
+                    'Labels': {'com.docker.compose.service': service},
+                    'Env': ['POSTGRES_USER=weknora', 'POSTGRES_DB=weknora'],
+                },
+                'Mounts': [{'Destination': destination, 'Type': 'volume', 'Name': project + '_' + store}],
+            })
+        removed = []
+
+        def docker(*args, **_):
+            if args[:2] == ('ps', '-aq'):
+                return 'pg redis app'
+            if args[0] == 'inspect':
+                return json.dumps(containers)
+            if args[:2] == ('volume', 'ls'):
+                return 'know_postgres know_redis know_files'
+            if args[:2] == ('volume', 'rm'):
+                removed.append(args[-1])
+            if args[0] == 'run':
+                if 'PG_VERSION' in args[-1]:
+                    return '1024 /source/postgres\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk 9999999 100 9999899 1% /source/postgres'
+                if any('source=know_redis-v091-check,' in arg for arg in args):
+                    raise RuntimeError('copy failed')
+            return ''
+
+        with patch.object(upgrade, 'docker', side_effect=docker), self.assertRaisesRegex(RuntimeError, 'copy failed'):
+            upgrade.prepare(project, 'v091-check', True)
+        self.assertEqual(removed, ['know_redis-v091-check', 'know_postgres-v091-check'])
 
     def inspect(self, args, **kwargs):
         if args[1:2] == ['exec']:

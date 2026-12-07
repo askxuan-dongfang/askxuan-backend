@@ -31,27 +31,14 @@ MySQL 保存库登记、文档审核和操作审计；WeKnora 保存文件、分
 这次变更同时升级 PostgreSQL 扩展。生产发布接收器只自动换同数据兼容的 App 和 DocReader 镜像，需要先在维护窗口完成迁移和运行时接管，随后再放行常规后端发布。接收器在提交后端、Web 或 H5 发布事务前独占 `/opt/askxuan/ci/publish.lock`，且要求至少 3 GiB 可用空间。迁移使用同一把锁，等待任何在途事务先完成，迁移锁释放后再触发接收器。暂停知识导入、审核等写入，等待文档和 Wiki 任务结束。先核对生产镜像、卷名、空闲磁盘、已登记的扩展及可恢复的服务器备份。[上游 ParadeDB 存量库升级](https://github.com/Tencent/WeKnora/blob/v0.9.1/website-docs/01-getting-started/06-paradedb-upgrade.md)
 
 1. 从已审核提交准备 `compose.yaml`，提前拉取三个固定摘要。保留生产 `.env`、Compose、配置文件以及 AI 绑定所用私有环境，备份目录仅允许服务器运维读取。停 App 和 DocReader 后，以旧 Postgres 导出 `pg_dumpall` 到卷之外，核对备份非空。停 Postgres、Redis 和 Neo4j 后再复制卷。
-2. 把 `postgres`、`redis`、`files`、`neo4j` 复制到带统一后缀的新卷，保留原卷。`reader-tmp` 是解析中转目录，新卷可以为空。向保留原密钥的 `.env` 添加 `WEKNORA_VOLUME_SUFFIX=-v091-20261204`，安装审核版 Compose。对照 `docker compose -p askxuan-knowledge config --volumes`、各容器实际挂载以及备份，确认旧卷保持原样。
-3. 先启动新 PostgreSQL，保持 App 停止。对安装了相关扩展的每个数据库执行对应 `ALTER EXTENSION`。确认 `pg_search` 和 `paradedb.version_info()` 均为 0.25.11，`vector` 为 0.8.4。然后启动 Redis、Neo4j、DocReader 及 App。使用既有服务账号检查 `/api/v1/system/info` 的引擎、解析器及迁移状态，确认版本为 0.9.1、数据库版本为 137、无 dirty 或 failed。用现有已审核资料验证关键词和向量命中、分块与源文档，核对嵌入模型、Wiki、图谱、AI 内网桥接、既有鉴权，再复验一份本次新导入的资料。
+2. 用审核版脚本按实际挂载复制 `postgres`、`redis`、`files` 和现有的 `neo4j` 卷。家用机未配置图谱时可以继续沿用当前服务配置。脚本先检查源卷已停用、目标卷名可用及可用空间。它只在隔离容器里升级副本上的既有扩展，同时核对扩展版本。成功后输出新旧卷对应关系。原卷用于回退，解析中转卷 `reader-tmp` 可以新建。
+3. 在当前服务配置中使用审定的 v0.9.1 镜像和已验证的新卷。`.env` 保留原密钥，`WEKNORA_VOLUME_SUFFIX` 使用脚本报告中的值。对照 Compose 和实际挂载后，依次启动新 PostgreSQL、Redis、已配置的图谱、DocReader 及 App。使用既有服务账号检查 `/api/v1/system/info`，确认引擎版本 0.9.1、数据库迁移版本 137 且状态干净。用现有已审核资料验证关键词和向量命中、分块与源文档，核对嵌入模型、AI 内网桥接和既有鉴权，再试导入一份资料。启用 Wiki 或图谱的环境还需验收对应能力。
 4. 验收通过后恢复写入，保留旧版本恢复材料，随后让常规后端发布接收器登记已运行的镜像和配置。失败时保持写入暂停，停止新 App、DocReader 和数据库，恢复原 Compose、`.env` 和挂载，再启动原版本。扩展迁移后的卷只供新版本使用，恢复原版请挂回原卷。写入恢复后如需回退，先处理切换后新增资料及审核记录的迁移。
 
-卷复制可使用已经在运行的旧 Postgres 镜像作为工具。以下命令在旧存储停止后执行。示例的后缀必须和 `.env` 一致，并先以实际挂载核对 `from`。
+旧服务运行时即可查看卷映射。下例从已审核的候选源码目录执行。
 
 ```sh
-project=askxuan-knowledge
-suffix=-v091-20261204
-copy_image=paradedb/paradedb:v0.22.6-pg17
-for item in postgres redis files neo4j; do
-  from="${project}_${item}"
-  to="${from}${suffix}"
-  docker volume inspect "$from" >/dev/null || exit 1
-  docker volume create --label "com.docker.compose.project=$project" \
-    --label "com.docker.compose.volume=$item" "$to" || exit 1
-  docker run --rm --network none --user 0:0 --entrypoint sh \
-    --mount "type=volume,source=$from,target=/old,readonly" \
-    --mount "type=volume,source=$to,target=/new" "$copy_image" \
-    -ec 'test -z "$(ls -A /new)"; cp -a /old/. /new/; chown --reference=/old /new; chmod --reference=/old /new' || exit 1
-done
+python3 deploy/weknora/prepare_upgrade.py --suffix v091-20261207
 ```
 
 运行时 Compose 位于 `/opt/askxuan/runtime/weknora-20260930/deploy/weknora/compose.yaml`。备份和切换命令在同一个 root shell 内执行。使用审核版 Compose 完成镜像预拉取后，再锁住运行时目录的修改和容器切换。
@@ -67,20 +54,22 @@ install -m 600 .env compose.yaml config.yaml builtin_models.yaml "$backup/"
 "${compose[@]}" stop -t 90 app docreader
 "${compose[@]}" exec -T postgres sh -ec 'pg_dumpall -U "$POSTGRES_USER"' > "$backup/weknora.sql"
 test -s "$backup/weknora.sql"
-"${compose[@]}" stop -t 90 postgres redis neo4j
+"${compose[@]}" stop -t 90 postgres redis
+# 启用了 Neo4j 的环境也要停止 neo4j。
 ```
 
-完成上述卷复制后添加后缀，原子安装审核版 Compose，再执行以下命令。扩展查询针对问玄专用数据库，若还有其他库装有同类扩展，逐个升级已安装的扩展。
+停用相关容器后，从已审核的候选源码目录运行准备命令。核对 `prepared: true` 和报告中各可连接数据库的扩展版本。`pg_search` 的 SQL 与二进制版本应为 0.25.11，`vector` 应为 0.8.4。
+
+```bash
+python3 deploy/weknora/prepare_upgrade.py --suffix v091-20261207 --prepare
+```
+
+设置报告中的卷后缀，原子安装审核版 Compose，再启动环境中已配置的服务。
 
 ```bash
 "${compose[@]}" up -d --no-deps --no-build --pull never --wait postgres
-"${compose[@]}" exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
-ALTER EXTENSION pg_search UPDATE;
-ALTER EXTENSION vector UPDATE;
-SELECT extname, extversion FROM pg_extension WHERE extname IN ('pg_search', 'vector');
-SELECT * FROM paradedb.version_info();
-SQL
-"${compose[@]}" up -d --no-deps --no-build --pull never --wait redis neo4j docreader
+"${compose[@]}" up -d --no-deps --no-build --pull never --wait redis docreader
+# 启用了 Neo4j 的环境先启动 neo4j。
 "${compose[@]}" up -d --no-deps --no-build --pull never --wait app
 ```
 

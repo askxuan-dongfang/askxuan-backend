@@ -348,6 +348,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Tencent/WeKnora
@@ -367,6 +370,8 @@ jobs:
             -e 's#paradedb/paradedb:v0\.25\.11-pg17#paradedb/paradedb@sha256:78d65750f0f88a56548526201bcab9910f83b90fe929cdbf979890f3f80b0f95#' \
             scripts/test_paradedb_upgrade.py
           python3 scripts/test_paradedb_upgrade.py --output-dir "$RUNNER_TEMP/weknora-storage"
+      - name: Verify cloned storage preparation and original volume recovery
+        run: bash scripts/ci/check_weknora_storage.sh
   recover-package:
     if: github.event_name == 'workflow_dispatch' && inputs.recovery == true && github.ref == 'refs/heads/main' && vars.ECS_DEPLOY_ENABLED == 'true'
     needs: [test, vet, wallet-mysql, review-mysql, cash-wallet-mysql, growth-mysql, directory-mysql, diy-publication-mysql, diy-modeling-mysql, ai-report-wallet-mysql, account-system-mysql]
