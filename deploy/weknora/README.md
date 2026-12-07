@@ -46,8 +46,9 @@ python3 deploy/weknora/prepare_upgrade.py --suffix v091-20261207
 ```bash
 exec 9>>/opt/askxuan/ci/publish.lock
 flock -x 9
-cd /opt/askxuan/runtime/weknora-20260930/deploy/weknora
-compose=(docker compose --env-file .env -p askxuan-knowledge -f compose.yaml)
+runtime=/opt/askxuan/runtime/weknora-20260930/deploy/weknora
+cd "$runtime"
+compose=(docker compose --env-file "$runtime/.env" -p askxuan-knowledge -f "$runtime/compose.yaml")
 umask 077
 backup=$(mktemp -d /opt/askxuan/backups/weknora-v091.XXXXXX)
 install -m 600 .env compose.yaml config.yaml builtin_models.yaml "$backup/"
