@@ -270,6 +270,10 @@ services:
         BINARY: message
     ports:
       - "127.0.0.1:8094:8094"
+    environment:
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
     volumes:
       - ./.docker/etc/message:/app/etc:ro
 

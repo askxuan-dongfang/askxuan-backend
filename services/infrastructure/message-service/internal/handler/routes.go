@@ -42,6 +42,9 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 
 	server.AddRoutes(
 		rest.WithMiddleware(authCfg.AuthFunc, []rest.Route{
+			{Method: http.MethodGet, Path: "/web-push/config", Handler: webPushHandler(serverCtx, http.MethodGet)},
+			{Method: http.MethodPut, Path: "/web-push/subscription", Handler: webPushHandler(serverCtx, http.MethodPut)},
+			{Method: http.MethodDelete, Path: "/web-push/subscription", Handler: webPushHandler(serverCtx, http.MethodDelete)},
 			{
 				Method:  http.MethodPut,
 				Path:    "/:id/read",

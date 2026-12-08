@@ -170,3 +170,11 @@ curl http://127.0.0.1:8080/api/v1/users/profile \
 正式标识、浅深变体和生成器位于前端 [packages/brand](https://github.com/askxuan-dongfang/askxuan-frontend/tree/master/packages/brand)，由 H5、iOS 和管理端接入。该目录是当前品牌资产入口，后端无需另存一套 Logo。
 
 后端的 [deploy/nginx](deploy/nginx) 和 [refresh-h5-html-cache.sh](scripts/ops/refresh-h5-html-cache.sh) 管理静态站点的部分 Nginx 配置。当前片段同时包含 HTML 缓存规则，以及 `/manifest.webmanifest`、`/master.webmanifest` 两个角色的安装清单规则：明确返回 `application/manifest+json`，要求重新验证缓存，缺失文件返回 404。安装脚本备份原配置，仅迁移已知的旧清单规则，遇到自定义冲突时拒绝覆盖；通过 `nginx -t` 后 reload，错误时回滚。配置安装和业务服务发布是独立操作，执行流程见[部署文档](https://github.com/askxuan-dongfang/askxuan-docs/blob/master/docs/deployment/GITHUB-ACTIONS.md)。
+
+### H5 通知
+
+平台超管在「运营中心 → 消息与公告」向信众发送站内通知，或按 H5 角色发布公告。发送记录的「已投到站内」表示已进收件箱。H5 前台约每 10 秒查新，浏览器系统通知需要用户在消息页开启。
+
+- 升级已有数据库时先应用 [H5 通知迁移](scripts/db/20261208_h5_notifications.sql)。新库随 `db/init.sql` 创建订阅和发件箱。
+- 在 `message-service` 运行环境设置 `WEB_PUSH_VAPID_PUBLIC_KEY`、`WEB_PUSH_VAPID_PRIVATE_KEY` 和 `WEB_PUSH_VAPID_SUBJECT`。可用 `npx web-push generate-vapid-keys --json` 生成密钥对。私钥仅保存在服务端，重复部署使用同一密钥对，`SUBJECT` 填维护邮箱。
+- H5 须通过 HTTPS 提供 `/web-push-sw.js`，使用 [Nginx 配置片段](deploy/nginx/h5-html-cache.conf) 的 MIME 和缓存规则。用已授权的测试浏览器关页后复验系统通知。未配置密钥时站内通知和公告照常可用。

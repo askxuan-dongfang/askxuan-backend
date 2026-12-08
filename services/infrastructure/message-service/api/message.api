@@ -102,7 +102,7 @@ type (
 	// ===== 推送 =====
 	PushReq {
 		UserId   string `json:"userId"`
-		PushType string `json:"pushType"` // app_push/sms
+		PushType string `json:"pushType"` // in_app/app_push/sms
 		Title    string `json:"title"`
 		Content  string `json:"content"`
 		BizType  string `json:"bizType,optional"`
@@ -124,6 +124,7 @@ type (
 		CreateTime string `json:"createTime"`
 	}
 	PushLogListReq {
+		PushType string `form:"pushType,optional"`
 		UserId  string `form:"userId,optional"`
 		Status  string `form:"status,optional"`
 		BizType string `form:"bizType,optional"`
@@ -152,6 +153,20 @@ type (
 		Id     int64  `json:"id"`
 		Status string `json:"status"`
 	}
+	WebPushConfigResp {
+		PublicKey string `json:"publicKey"`
+	}
+	WebPushKeys {
+		P256dh string `json:"p256dh"`
+		Auth   string `json:"auth"`
+	}
+	WebPushSubscriptionReq {
+		Endpoint string      `json:"endpoint"`
+		Keys     WebPushKeys `json:"keys,optional"`
+	}
+	WebPushStateResp {
+		Enabled bool `json:"enabled"`
+	}
 	// ===== 系统公告 =====
 	SystemAnnouncement {
 		Id             int64  `json:"id"`
@@ -166,6 +181,7 @@ type (
 	AnnouncementListReq {
 		Type           string `form:"type,optional"`
 		TargetAudience string `form:"targetAudience,optional"`
+		IncludeAll     bool   `form:"includeAll,optional"`
 		Page           int    `form:"page,default=1"`
 		Size           int    `form:"size,default=20"`
 	}
@@ -224,6 +240,22 @@ service messageService {
 
 	@handler deleteMessage
 	delete /:id (DeleteMessageReq) returns (IdResp)
+}
+
+// H5 浏览器通知订阅
+@server (
+	group:  webnotify
+	prefix: /api/v1/messages/web-push
+)
+service messageService {
+	@handler webPushConfig
+	get /config returns (WebPushConfigResp)
+
+	@handler webPushSubscribe
+	put /subscription (WebPushSubscriptionReq) returns (WebPushStateResp)
+
+	@handler webPushUnsubscribe
+	delete /subscription (WebPushSubscriptionReq) returns (WebPushStateResp)
 }
 
 // 平台管理台接口
