@@ -18,6 +18,50 @@ import (
 
 const messageTestSecret = "isolated-message-auth-test"
 
+type announcementAudienceFixture struct {
+	model.AnnouncementModel
+	audience   string
+	includeAll bool
+}
+
+func (f *announcementAudienceFixture) ListPublished(_ context.Context, _, audience string, includeAll bool, _, _ int) ([]*model.SystemAnnouncement, int64, error) {
+	f.audience, f.includeAll = audience, includeAll
+	return []*model.SystemAnnouncement{}, 0, nil
+}
+
+func TestAnnouncementAudienceUsesSignedIdentity(t *testing.T) {
+	fixture := &announcementAudienceFixture{}
+	server := messageTestServer(t, &svc.ServiceContext{AnnouncementModel: fixture})
+	for _, route := range server.Routes() {
+		if route.Path != "/api/v1/announcements/list" {
+			continue
+		}
+		for _, tt := range []struct {
+			name, requested, audience string
+			identity                  common.TokenInfo
+		}{
+			{"guest", "", "all", common.TokenInfo{}},
+			{"guest requesting master", "master", "", common.TokenInfo{}},
+			{"customer", "customer", "customer", common.TokenInfo{UserId: 1, UserType: "user"}},
+			{"customer requesting master", "master", "", common.TokenInfo{UserId: 1, UserType: "user"}},
+			{"unbound master", "master", "", common.TokenInfo{UserId: 7, UserType: "admin", Roles: []string{"master"}}},
+			{"master", "master", "master", common.TokenInfo{UserId: 7, UserType: "admin", Roles: []string{"master"}, MasterID: 41}},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				fixture.audience, fixture.includeAll = "", false
+				request := messageTestRequest(t, http.MethodGet, route.Path+"?targetAudience="+tt.requested+"&includeAll=true", tt.identity)
+				result := httptest.NewRecorder()
+				route.Handler(result, request)
+				if result.Code != http.StatusOK || fixture.audience != tt.audience || (tt.audience != "" && !fixture.includeAll) {
+					t.Fatalf("status=%d audience=%q includeAll=%t", result.Code, fixture.audience, fixture.includeAll)
+				}
+			})
+		}
+		return
+	}
+	t.Fatal("public announcements route missing")
+}
+
 func messageTestServer(t *testing.T, ctx *svc.ServiceContext) *rest.Server {
 	t.Helper()
 	var c rest.RestConf
