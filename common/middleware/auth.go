@@ -72,6 +72,22 @@ func (c *AuthConfig) AuthFunc(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// CustomerFunc requires a signed customer access token before using its customer ID.
+func (c *AuthConfig) CustomerFunc(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := c.doAuth(w, r); err != nil {
+			common.JsonError(w, err)
+			return
+		}
+		claims := AdminClaimsFromCtx(r.Context())
+		if claims.UserId <= 0 || claims.UserType != "user" || !claims.HasRole("customer") {
+			common.JsonError(w, common.ErrRoleForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // doAuth 实际执行 token 校验与 context 注入
 func (c *AuthConfig) doAuth(_ http.ResponseWriter, r *http.Request) error {
 	auth := r.Header.Get("Authorization")

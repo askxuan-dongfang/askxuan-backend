@@ -5,7 +5,7 @@ type UploadCredentialReq struct {
 	FileName    string `json:"fileName"`
 	MediaType   string `json:"mediaType"`
 	ContentType string `json:"contentType"`
-	FileSize    int64  `json:"fileSize,optional"`
+	FileSize    int64  `json:"fileSize"`
 }
 
 type UploadCredentialResp struct {

@@ -1,6 +1,7 @@
 package svc
 
 import (
+	"github.com/askxuan/common"
 	"os"
 	"strconv"
 
@@ -23,6 +24,9 @@ type ServiceContext struct {
 
 func NewServiceContext(c config.Config) *ServiceContext {
 	c = c.Runtime()
+	if err := common.ValidateJWTSecret(c.Auth.AccessSecret); err != nil {
+		panic(err)
+	}
 	if value := os.Getenv("LIVE_ENABLED"); value != "" {
 		if enabled, err := strconv.ParseBool(value); err == nil {
 			c.Live.Enabled = enabled
@@ -33,6 +37,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	if value := os.Getenv("MEDIA_CALLBACK_TOKEN"); value != "" {
 		c.Media.CallbackToken = value
+	}
+	if c.Media.CallbackToken != "" && len(c.Media.CallbackToken) < 32 {
+		panic("media callback token must be empty (disabled) or at least 32 bytes")
 	}
 	mediaProvider, err := provider.NewMinIOProvider(c.MinIO)
 	if err != nil {

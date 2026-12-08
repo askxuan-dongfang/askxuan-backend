@@ -266,8 +266,6 @@ NoAuthPaths:
   - /api/v1/diy/materials
   - /api/v1/community/feed
   - /api/v1/community/posts
-  - /api/v1/media/callback/transcode
-  - /api/v1/media/callback/audit
   - /api/v1/live/capabilities
   - /api/v1/health
   - /api/v1/im              # OpenIM REST 透传，由 OpenIM 自身鉴权

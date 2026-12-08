@@ -1,4 +1,4 @@
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 ENV GOWORK=off GOPROXY=https://proxy.golang.org,direct
 COPY go.mod go.sum ./

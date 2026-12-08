@@ -437,6 +437,7 @@ services:
     environment:
       LIVE_ENABLED: "false"
       LIVE_PROVIDER: disabled
+      MEDIA_CALLBACK_TOKEN: ${MEDIA_CALLBACK_TOKEN:-}
       MEDIA_MYSQL_DATASOURCE: ${MEDIA_MYSQL_DATASOURCE:-}
       MEDIA_MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MEDIA_MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}

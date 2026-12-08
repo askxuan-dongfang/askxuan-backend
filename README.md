@@ -1,6 +1,6 @@
 # askXuan-backend · 产品 0.0.1
 
-问玄东方的业务 API、消息协作与发布工具仓库。使用 **Go 1.22、go-zero v1.7.2** 和多模块 workspace；5 个业务域下有 **19 个下游服务 + 1 个网关**，加上 `common` 共 **21 个 Go module**。
+问玄东方的业务 API、消息协作与发布工具仓库。使用 **Go 1.27.4、go-zero v1.7.2** 和多模块 workspace；5 个业务域下有 **19 个下游服务 + 1 个网关**，加上 `common` 共 **21 个 Go module**。
 
 当前产品版本为 **0.0.1**，见 [VERSION](VERSION)。日常后端开发使用本仓；H5、iOS、管理台和品牌资产位于同级 `askXuan-frontend`，产品说明、API 契约和运维指南位于同级 `askXuan-docs`。Go 版本、依赖版本、API 路径中的 `v1`、业务记录版本与设备上报的 `appVersion` 保持各自语义，不随产品版本一起改写。
 
@@ -74,7 +74,7 @@ askXuan-backend/
 
 ## 本地启动
 
-需要 Go 1.22+、Docker 与 Compose；网络需要时可配置 `GOPROXY`。以下命令均在本仓根目录执行，使用本地开发配置。
+需要 Go 1.27.4、Docker 与 Compose；网络需要时可配置 `GOPROXY`。以下命令均在本仓根目录执行，使用本地开发配置。
 
 ```bash
 make help

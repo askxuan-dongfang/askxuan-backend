@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 var ErrLiveUnavailable = errors.New("live provider unavailable")
@@ -15,9 +16,11 @@ type ObjectInfo struct {
 
 type MediaProvider interface {
 	Name() string
-	PrepareUpload(ctx context.Context, objectName, contentType string) (string, map[string]string, int64, error)
-	Stat(ctx context.Context, objectName string) (ObjectInfo, error)
-	PublicURL(objectName string) string
+	Put(context.Context, string, io.Reader, int64, string) error
+	Open(context.Context, string, string) (io.ReadSeekCloser, error)
+	Stat(context.Context, string) (ObjectInfo, error)
+	Copy(context.Context, string, string, string) error
+	Remove(context.Context, string) error
 }
 
 type LiveSession struct {

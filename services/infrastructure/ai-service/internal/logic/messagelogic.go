@@ -148,7 +148,7 @@ func (l *MessageListLogic) List(req *types.MessageListReq) (*types.MessageListRe
 	}
 	resp := &types.MessageListResp{Total: total, List: make([]types.AIMessage, 0, len(messages)), Page: page, Size: size}
 	for _, m := range messages {
-		resp.List = append(resp.List, toTypesMessage(*m))
+		resp.List = append(resp.List, ownedMessage(l.svcCtx, s.UserId, *m))
 	}
 	return resp, nil
 }
@@ -278,7 +278,7 @@ func processMessage(ctx context.Context, svcCtx *svc.ServiceContext, sessionId, 
 			if remainingImages == 0 {
 				break
 			}
-			imageURLsByMessage[m.Id] = append(imageURLsByMessage[m.Id], attachment.URL)
+			imageURLsByMessage[m.Id] = append(imageURLsByMessage[m.Id], attachmentURL(svcCtx, s.UserId, attachment, true))
 			remainingImages--
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/askxuan/common/medialink"
 	"io"
 	"net"
 	"net/http"
@@ -81,6 +82,9 @@ func (l *ImageLoader) Load(ctx context.Context, rawURLs []string) ([]string, err
 func (l *ImageLoader) validateURL(parsed *url.URL) error {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return fmt.Errorf("unsupported image URL scheme")
+	}
+	if parsed.Scheme == "http" && parsed.Host == "askxuan-media-service:8100" && parsed.User == nil && strings.HasPrefix(parsed.Path, medialink.Prefix) {
+		return nil
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if _, allowed := l.allowedHosts[host]; !allowed {

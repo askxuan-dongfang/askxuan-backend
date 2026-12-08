@@ -88,7 +88,7 @@ class WeKnoraReleaseTests(unittest.TestCase):
             self.assertEqual(current['components']['backend/weknora']['fields'], self.manifest['fields'])
             receiver.rollback_latest(self.candidate.name)
         self.assertEqual(compose.call_count, 2)
-        self.assertEqual([call.kwargs['services'] for call in compose.call_args_list], [['app'], ['app']])
+        self.assertEqual([call.kwargs['services'] for call in compose.call_args_list], [['app', 'knowledge-api'], ['app', 'knowledge-api']])
         self.assertEqual(self.compose.read_text(), self.current_compose)
         self.assertEqual(json.loads((self.base / 'state.json').read_text()), {})
 

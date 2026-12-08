@@ -35,7 +35,7 @@ type Media struct {
 type MediaModel interface {
 	Insert(ctx context.Context, media *Media) (*Media, error)
 	FindOne(ctx context.Context, id int64) (*Media, error)
-	Complete(ctx context.Context, id int64, ownerId, playbackURL, coverURL string, coverMediaId, fileSize int64, contentType string) (*Media, error)
+	Complete(ctx context.Context, id int64, ownerId, objectName, playbackURL, coverURL string, coverMediaId, fileSize int64, contentType string) (*Media, error)
 	UpdateTranscode(ctx context.Context, media *Media) error
 	UpdateAudit(ctx context.Context, id int64, status, reason string) error
 }
@@ -71,8 +71,8 @@ func (m *mediaModel) FindOne(ctx context.Context, id int64) (*Media, error) {
 	return &media, err
 }
 
-func (m *mediaModel) Complete(ctx context.Context, id int64, ownerId, playbackURL, coverURL string, coverMediaId, fileSize int64, contentType string) (*Media, error) {
-	result, err := m.conn.ExecCtx(ctx, `UPDATE media_asset SET status='ready',playback_url=?,cover_url=?,cover_media_id=?,file_size=?,content_type=?,error_message='',update_time=CURRENT_TIMESTAMP WHERE id=? AND owner_id=? AND status IN ('uploading','uploaded','failed')`, playbackURL, coverURL, coverMediaId, fileSize, contentType, id, ownerId)
+func (m *mediaModel) Complete(ctx context.Context, id int64, ownerId, objectName, playbackURL, coverURL string, coverMediaId, fileSize int64, contentType string) (*Media, error) {
+	result, err := m.conn.ExecCtx(ctx, `UPDATE media_asset SET status='ready',object_name=?,playback_url=?,cover_url=?,cover_media_id=?,file_size=?,content_type=?,error_message='',update_time=CURRENT_TIMESTAMP WHERE id=? AND owner_id=? AND status IN ('uploading','uploaded','failed')`, objectName, playbackURL, coverURL, coverMediaId, fileSize, contentType, id, ownerId)
 	if err != nil {
 		return nil, err
 	}

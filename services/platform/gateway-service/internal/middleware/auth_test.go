@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -299,6 +300,37 @@ func TestRetiredTempleTokensAreRevokedBeforeGatewayForwarding(t *testing.T) {
 					t.Fatalf("retired token forwarded: %v %s %d", roles, path, out.Code)
 				}
 			}
+		}
+	}
+}
+
+func TestDesignCollectionChecksSessionOnWrites(t *testing.T) {
+	const secret, path = "session-fixture", "/api/v1/diy/designs"
+	token, err := common.GenAccessToken(secret, common.TokenInfo{UserType: "user", UserId: 7, Roles: []string{"customer"}}, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, token            string
+		revoked, checks, allowed bool
+	}{
+		{"GET", "", false, false, true}, {"POST", "", false, false, false}, {"POST", token, false, true, true}, {"POST", token, true, true, false},
+	} {
+		checked, reached := false, false
+		h := AuthWithOptions(secret, []string{path}, AuthOptions{ValidateAccess: func(_ context.Context, _ string, _ *common.CustomClaims) error {
+			checked = true
+			if tc.revoked {
+				return common.ErrSessionRevoked
+			}
+			return nil
+		}})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+		r := httptest.NewRequest(tc.method, path, nil)
+		if tc.token != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if checked != tc.checks || reached != tc.allowed {
+			t.Fatalf("%s revoked=%v checked=%v reached=%v", tc.method, tc.revoked, checked, reached)
 		}
 	}
 }

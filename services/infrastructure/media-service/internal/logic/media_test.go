@@ -26,12 +26,16 @@ func TestApplyTranscodeCallbackPreservesOmittedMediaURLs(t *testing.T) {
 }
 
 func TestCanReadMediaEnforcesOwnerAndAuditVisibility(t *testing.T) {
-	media := &model.Media{OwnerId: "owner", Status: "ready", AuditStatus: "pending"}
-	if !canReadMedia(media, "owner") || canReadMedia(media, "viewer") || canReadMedia(media, "") {
+	media := &model.Media{OwnerId: "owner", Status: "ready", ObjectName: "shared/key", AuditStatus: "pending"}
+	if !canReadMedia(media, "owner", "admin") || canReadMedia(media, "viewer", "user") || canReadMedia(media, "", "user") {
 		t.Fatal("pending media visibility is incorrect")
 	}
 	media.AuditStatus = "approved"
-	if !canReadMedia(media, "viewer") || canReadMedia(media, "") {
+	if !canReadMedia(media, "viewer", "user") || canReadMedia(media, "", "user") {
 		t.Fatal("approved media must require an authenticated viewer")
+	}
+	media.ObjectName = "private/key"
+	if canReadMedia(media, "owner", "admin") || canReadMedia(media, "viewer", "user") || !canReadMedia(media, "owner", "user") {
+		t.Fatal("private attachment owner namespace")
 	}
 }

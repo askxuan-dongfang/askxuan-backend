@@ -158,7 +158,7 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 		}
 		urls := []string{}
 		for _, a := range attachments {
-			urls = append(urls, a.URL)
+			urls = append(urls, attachmentURL(s, session.UserId, a, true))
 		}
 		loaded, err := s.ImageLoader.Load(ctx, urls)
 		if err != nil {

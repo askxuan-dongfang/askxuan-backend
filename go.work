@@ -1,6 +1,6 @@
 // askXuan-backend Go 微服务 workspace（多模块工作区）
 // 使用方式：在 askXuan-backend/ 目录下直接 go run / go build，各服务独立 go.mod
-go 1.23.0
+go 1.27.4
 
 use (
 	./common

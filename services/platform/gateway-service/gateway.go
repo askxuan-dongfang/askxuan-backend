@@ -82,6 +82,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"service":"gateway"}}`))
 	})
+	mux.Handle("/api/v1/media/callback/", http.NotFoundHandler())
 	mux.Handle("/", proxyHandler)
 
 	// 中间件链：CORS → 全局 JWT 鉴权（白名单 + 透传 X-User-Id）→ 反向代理

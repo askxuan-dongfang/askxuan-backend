@@ -35,7 +35,7 @@ playback_url="$(jq -r '.data.playbackUrl // empty' <<<"$completed")"
 [[ "$playback_url" == https://* ]]
 curl -fsS "$playback_url" -o "$TMP_DIR/downloaded.png"
 cmp "$TMP_DIR/vision.png" "$TMP_DIR/downloaded.png"
-pass 'media upload and public HTTPS image retrieval completed'
+pass 'media upload and short-lived owner image retrieval completed'
 
 session_body="$(jq -nc --arg user "$user_id" --arg url "$playback_url" --argjson media "$media_id" '{
   userId:$user,

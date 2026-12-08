@@ -113,6 +113,18 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 			for _, header := range []string{HeaderUserID, HeaderUserMobile, HeaderUserType, HeaderRoles, HeaderClientID, HeaderTempleID, HeaderTempleCode, HeaderMasterID, "X-User-Permissions", "X-Authz-Scope", "X-Admin-Audit-Pending"} {
 				r.Header.Del(header)
 			}
+			// These handlers verify object-scoped transfer grants; sharing uses a separate read-only route.
+			if strings.HasPrefix(r.URL.Path, "/api/v1/media/shared/") && r.Method == http.MethodGet {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if tail, ok := strings.CutPrefix(r.URL.Path, "/api/v1/media/transfer/"); ok && (r.Method == http.MethodGet || r.Method == http.MethodPut) {
+				if id, err := strconv.ParseInt(tail, 10, 64); err == nil && id > 0 && strconv.FormatInt(id, 10) == tail {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+
 			publicRead := false
 			if r.Method == http.MethodGet {
 				publicRead = r.URL.Path == "/api/v1/ai/catalog-translations" || r.URL.Path == "/api/v1/payments/growth/public/rules" ||
@@ -123,13 +135,17 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 						break
 					}
 				}
-			} else {
-				// Login/refresh and other explicitly public writes retain their
-				// own credential validation, even if a stale bearer was sent.
-				for _, p := range whitelist {
-					if r.URL.Path == p {
-						next.ServeHTTP(w, r)
-						return
+			} else if r.Method == http.MethodPost {
+				switch r.URL.Path {
+				case "/api/v1/auth/login", "/api/v1/auth/admin/login", "/api/v1/auth/refresh",
+					"/api/v1/users/register", "/api/v1/auth/email/code", "/api/v1/auth/email/register",
+					"/api/v1/auth/password/reset", "/api/v1/auth/work/register", "/api/v1/auth/work/activate",
+					"/api/v1/payments/callback/wechat", "/api/v1/payments/callback/alipay", "/openim/webhook", "/api/v1/im":
+					for _, p := range whitelist {
+						if r.URL.Path == p {
+							next.ServeHTTP(w, r)
+							return
+						}
 					}
 				}
 			}
