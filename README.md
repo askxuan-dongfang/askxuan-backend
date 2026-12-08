@@ -176,5 +176,5 @@ curl http://127.0.0.1:8080/api/v1/users/profile \
 平台超管在「运营中心 → 消息与公告」向信众发送站内通知，或按 H5 角色发布公告。发送记录的「已投到站内」表示已进收件箱。H5 前台约每 10 秒查新，浏览器系统通知需要用户在消息页开启。
 
 - 升级已有数据库时先应用 [H5 通知迁移](scripts/db/20261208_h5_notifications.sql)。新库随 `db/init.sql` 创建订阅和发件箱。
-- 在 `message-service` 运行环境设置 `WEB_PUSH_VAPID_PUBLIC_KEY`、`WEB_PUSH_VAPID_PRIVATE_KEY` 和 `WEB_PUSH_VAPID_SUBJECT`。可用 `npx web-push generate-vapid-keys --json` 生成密钥对。私钥仅保存在服务端，重复部署使用同一密钥对，`SUBJECT` 填维护邮箱。
+- 在 `message-service` 运行环境设置 `WEB_PUSH_VAPID_PUBLIC_KEY`、`WEB_PUSH_VAPID_PRIVATE_KEY` 和 `WEB_PUSH_VAPID_SUBJECT`。可用 `npx web-push generate-vapid-keys --json` 生成密钥对。私钥仅保存在服务端，重复部署使用同一密钥对。`SUBJECT` 填维护邮箱或公开 HTTPS 联系地址。
 - H5 须通过 HTTPS 提供 `/web-push-sw.js`，使用 [Nginx 配置片段](deploy/nginx/h5-html-cache.conf) 的 MIME 和缓存规则。用已授权的测试浏览器关页后复验系统通知。未配置密钥时站内通知和公告照常可用。

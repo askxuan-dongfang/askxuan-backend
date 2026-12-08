@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -34,11 +35,16 @@ func FromEnv(db sqlx.SqlConn) (*Service, error) {
 	publicKey, publicErr := base64.RawURLEncoding.DecodeString(pub)
 	privateKey, privateErr := base64.RawURLEncoding.DecodeString(priv)
 	key, err := ecdh.P256().NewPrivateKey(privateKey)
-	if publicErr != nil || privateErr != nil || err != nil || string(key.PublicKey().Bytes()) != string(publicKey) || !strings.Contains(subject, "@") {
-		return nil, errors.New("Web Push requires matching VAPID keys and a contact email")
+	subject = strings.TrimPrefix(strings.TrimSpace(subject), "mailto:")
+	contactURL, urlErr := url.Parse(subject)
+	contactMail, mailErr := mail.ParseAddress(subject)
+	validContact := (urlErr == nil && contactURL.Scheme == "https" && contactURL.Hostname() != "" && contactURL.User == nil) ||
+		(mailErr == nil && contactMail.Address == subject)
+	if publicErr != nil || privateErr != nil || err != nil || string(key.PublicKey().Bytes()) != string(publicKey) || !validContact {
+		return nil, errors.New("Web Push requires matching VAPID keys and an HTTPS or email contact")
 	}
 	return &Service{db: db, options: webpush.Options{
-		VAPIDPublicKey: pub, VAPIDPrivateKey: priv, Subscriber: strings.TrimPrefix(subject, "mailto:"), TTL: 3600,
+		VAPIDPublicKey: pub, VAPIDPrivateKey: priv, Subscriber: subject, TTL: 3600,
 		HTTPClient: &http.Client{
 			Timeout:       8 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

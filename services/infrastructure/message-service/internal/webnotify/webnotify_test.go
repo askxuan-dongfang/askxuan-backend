@@ -24,10 +24,14 @@ func TestProviderRequestUsesEncryptedNotification(t *testing.T) {
 	}
 	t.Setenv("WEB_PUSH_VAPID_PRIVATE_KEY", private)
 	t.Setenv("WEB_PUSH_VAPID_PUBLIC_KEY", public)
-	t.Setenv("WEB_PUSH_VAPID_SUBJECT", "notifications@example.test")
+	const subject = "https://notify.example.test:8443/"
+	t.Setenv("WEB_PUSH_VAPID_SUBJECT", subject)
 	service, err := FromEnv(nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if service.options.Subscriber != subject {
+		t.Fatalf("expected HTTPS VAPID contact, got %q", service.options.Subscriber)
 	}
 	key, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
