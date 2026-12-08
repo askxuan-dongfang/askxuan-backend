@@ -1,6 +1,7 @@
 Name: media-service
 Host: 0.0.0.0
 Port: 8100
+MaxBytes: 33554432
 
 MySQL:
   DataSource: media_user:Askxuan2026!@tcp(127.0.0.1:3306)/askxuan_media?charset=utf8mb4&parseTime=true&loc=Local
@@ -19,7 +20,7 @@ MinIO:
 
 Media:
   Provider: local_minio
-  CallbackToken: local-media-callback-token
+  CallbackToken: ""
 
 Live:
   Enabled: false
@@ -30,3 +31,6 @@ Telemetry:
   Endpoint: http://localhost:2379
   Sampler: 1.0
   Batcher: jaeger
+
+Auth:
+  AccessSecret: "askxuan-access-secret-change-in-prod"

@@ -319,7 +319,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		if json.Unmarshal(raw, &images) != nil || len(images) != 1 {
 			return empty, doc, usage, errors.New("image required")
 		}
-		imageURLs, err = s.ImageLoader.Load(ctx, []string{images[0].URL})
+		imageURLs, err = s.ImageLoader.Load(ctx, []string{attachmentURL(s, r.UserID, images[0], true)})
 		if err != nil {
 			return empty, doc, usage, err
 		}

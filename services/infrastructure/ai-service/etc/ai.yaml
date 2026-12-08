@@ -51,3 +51,6 @@ AI:
     Enabled: false
     BaseURL: ""
     Timeout: 10
+
+Auth:
+  AccessSecret: "askxuan-access-secret-change-in-prod"

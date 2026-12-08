@@ -2,19 +2,21 @@
 set -euo pipefail
 
 BASE_URL="${MEDIA_BASE_URL:-http://127.0.0.1:8100/api/v1}"
-CALLBACK_TOKEN="${MEDIA_CALLBACK_TOKEN:-local-media-callback-token}"
-OWNER_ID="${MEDIA_TEST_OWNER_ID:-media-e2e-user}"
+CALLBACK_TOKEN="${MEDIA_CALLBACK_TOKEN:?Set the same strong token on the isolated media service}"
+OWNER_ID="${MEDIA_TEST_OWNER_ID:?Set the numeric ID of the test publisher}"
 MASTER_ID="${MEDIA_TEST_MASTER_ID:-M001}"
+PUBLISHER_TOKEN="${MEDIA_TEST_PUBLISHER_TOKEN:?Supply the test publisher access token}"
+FIXTURES="$(cd "$(dirname "$0")" && pwd)/testdata/media"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-printf 'mock-cover' > "$TMP_DIR/cover.jpg"
-printf 'mock-video-content' > "$TMP_DIR/video.mp4"
+cp "$FIXTURES/cover.jpg" "$TMP_DIR/cover.jpg"
+cp "$FIXTURES/video.mp4" "$TMP_DIR/video.mp4"
 
 request_credential() {
   local file_name="$1" media_type="$2" content_type="$3" file_size="$4"
   local response
-  response="$(curl -fsS -X POST "$BASE_URL/media/uploads/credentials" \
+  response="$(curl -fsS -X POST "$BASE_URL/media/uploads/credentials" -H "Authorization: Bearer $PUBLISHER_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "{\"userId\":\"$OWNER_ID\",\"fileName\":\"$file_name\",\"mediaType\":\"$media_type\",\"contentType\":\"$content_type\",\"fileSize\":$file_size}")"
   [[ "$(jq -r '.code' <<<"$response")" == "0" ]]
@@ -36,7 +38,7 @@ upload_and_complete() {
     complete_body="{\"userId\":\"$OWNER_ID\",\"coverMediaId\":$cover_id}"
   fi
   local result
-  result="$(curl -fsS -X POST "$BASE_URL/media/$media_id/complete" -H 'Content-Type: application/json' -d "$complete_body")"
+  result="$(curl -fsS -X POST "$BASE_URL/media/$media_id/complete" -H "Authorization: Bearer $PUBLISHER_TOKEN" -H 'Content-Type: application/json' -d "$complete_body")"
   [[ "$(jq -r '.code' <<<"$result")" == "0" ]]
   [[ "$(jq -r '.data.id // empty' <<<"$result")" == "$media_id" ]]
   printf '%s' "$result"
@@ -53,7 +55,7 @@ video_id="$(jq -r '.data.id' <<<"$video_result")"
 [[ "$video_id" =~ ^[0-9]+$ ]]
 playback_url="$(jq -r '.data.playbackUrl' <<<"$video_result")"
 [[ -n "$playback_url" && "$(jq -r '.data.coverMediaId' <<<"$video_result")" == "$cover_id" ]]
-repeat_complete="$(curl -fsS -X POST "$BASE_URL/media/$video_id/complete" -H 'Content-Type: application/json' -d "{\"userId\":\"$OWNER_ID\",\"coverMediaId\":$cover_id}")"
+repeat_complete="$(curl -fsS -X POST "$BASE_URL/media/$video_id/complete" -H "Authorization: Bearer $PUBLISHER_TOKEN" -H 'Content-Type: application/json' -d "{\"userId\":\"$OWNER_ID\",\"coverMediaId\":$cover_id}")"
 [[ "$(jq -r '.data.id' <<<"$repeat_complete")" == "$video_id" ]]
 
 wrong_callback="$(curl -sS -X POST "$BASE_URL/media/callback/transcode" \
@@ -73,12 +75,12 @@ audit="$(curl -fsS -X POST "$BASE_URL/media/callback/audit" \
   -d "{\"mediaId\":$video_id,\"auditStatus\":\"approved\"}")"
 [[ "$(jq -r '.code' <<<"$audit")" == "0" ]]
 
-detail="$(curl -fsS "$BASE_URL/media/$video_id" -H "X-User-Id: $OWNER_ID")"
+detail="$(curl -fsS "$BASE_URL/media/$video_id" -H "Authorization: Bearer $PUBLISHER_TOKEN")"
 [[ "$(jq -r '.data.playbackUrl' <<<"$detail")" == "$playback_url" ]]
 [[ "$(jq -r '.data.auditStatus' <<<"$detail")" == "approved" ]]
 anonymous_detail="$(curl -sS "$BASE_URL/media/$video_id")"
-[[ "$(jq -r '.code' <<<"$anonymous_detail")" == "40301" ]]
-viewer_detail="$(curl -fsS "$BASE_URL/media/$video_id" -H 'X-User-Id: media-e2e-viewer')"
+[[ "$(jq -r '.code' <<<"$anonymous_detail")" == "40101" ]]
+viewer_detail="$(curl -fsS "$BASE_URL/media/$video_id" -H "Authorization: Bearer ${MEDIA_TEST_VIEWER_TOKEN:?Supply a second test account access token}")"
 [[ "$(jq -r '.data.id' <<<"$viewer_detail")" == "$video_id" ]]
 
 capabilities="$(curl -fsS "$BASE_URL/live/capabilities")"

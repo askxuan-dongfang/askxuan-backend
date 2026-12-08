@@ -11,6 +11,7 @@ import (
 type Config struct {
 	rest.RestConf
 	MySQL struct{ DataSource string }
+	Auth  struct{ AccessSecret string }
 	MinIO MinIOConf
 	Media MediaConf
 	Live  LiveConf
@@ -61,7 +62,7 @@ func firstEnv(names ...string) string {
 
 type MediaConf struct {
 	Provider      string
-	CallbackToken string
+	CallbackToken string `json:",optional"`
 }
 
 type LiveConf struct {

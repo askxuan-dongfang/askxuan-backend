@@ -20,7 +20,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	authCfg := &middleware.AuthConfig{Secret: svcCtx.Config.AuthSecret}
 
 	// ===== C端路由 =====
-	server.AddRoutes(rest.WithMiddleware(authCfg.AuthFunc, []rest.Route{
+	server.AddRoutes(rest.WithMiddleware(authCfg.CustomerFunc, []rest.Route{
 		{Method: http.MethodPost, Path: "/api/v1/orders", Handler: orderCreateHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/orders", Handler: orderListHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/orders/:id", Handler: orderDetailHandler(svcCtx)},

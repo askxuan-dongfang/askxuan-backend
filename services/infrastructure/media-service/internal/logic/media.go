@@ -1,9 +1,20 @@
 package logic
 
 import (
+	"bytes"
 	"context"
-	"fmt"
-	"path/filepath"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"github.com/askxuan/common/medialink"
+	_ "golang.org/x/image/webp"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,75 +25,164 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
-func CreateUploadCredential(ctx context.Context, svcCtx *svc.ServiceContext, req *types.UploadCredentialReq) (*types.UploadCredentialResp, error) {
-	if req.UserId == "" || req.FileName == "" || !validMediaType(req.MediaType) || req.ContentType == "" || req.FileSize < 0 {
+func accountForKey(key string) string {
+	if strings.HasPrefix(strings.TrimPrefix(key, "incoming/"), "shared/") {
+		return "admin"
+	}
+	return "user"
+}
+
+func uploadLimit(kind string) int64 {
+	switch kind {
+	case "image":
+		return 8 << 20
+	case "audio", "video":
+		return 32 << 20
+	}
+	return 0
+}
+
+func supportedMedia(kind, mime string) bool {
+	switch mime {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return kind == "image"
+	case "video/mp4", "video/webm", "video/quicktime":
+		return kind == "video"
+	case "audio/mpeg", "audio/wave", "audio/ogg", "audio/mp4":
+		return kind == "audio"
+	}
+	return false
+}
+
+func CreateUploadCredential(ctx context.Context, s *svc.ServiceContext, req *types.UploadCredentialReq, kind string) (*types.UploadCredentialResp, error) {
+	if req.UserId == "" || req.FileName == "" || !supportedMedia(req.MediaType, req.ContentType) || req.FileSize <= 0 || req.FileSize > uploadLimit(req.MediaType) {
 		return nil, common.ErrParam
 	}
-	ext := strings.ToLower(filepath.Ext(req.FileName))
-	objectName := fmt.Sprintf("%s/%s/%d%s", req.MediaType, time.Now().Format("2006/01/02"), time.Now().UnixNano(), ext)
-	media, err := svcCtx.MediaModel.Insert(ctx, &model.Media{
-		OwnerId: req.UserId, MediaType: req.MediaType, ContentType: req.ContentType,
-		FileName: req.FileName, ObjectName: objectName, Provider: svcCtx.MediaProvider.Name(), FileSize: req.FileSize,
-	})
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, common.ErrSystem
+	}
+	prefix := "private/"
+	if kind == "admin" {
+		prefix = "shared/"
+	}
+	key := "incoming/" + prefix + hex.EncodeToString(nonce[:])
+	media, err := s.MediaModel.Insert(ctx, &model.Media{OwnerId: req.UserId, MediaType: req.MediaType, ContentType: req.ContentType, FileName: req.FileName, ObjectName: key, Provider: s.MediaProvider.Name(), FileSize: req.FileSize})
 	if err != nil {
 		return nil, common.ErrSystem
 	}
-	uploadURL, headers, expires, err := svcCtx.MediaProvider.PrepareUpload(ctx, objectName, req.ContentType)
-	if err != nil {
-		return nil, common.NewBizError(50310, "上传存储暂不可用")
-	}
-	return &types.UploadCredentialResp{MediaId: media.Id, UploadUrl: uploadURL, ObjectName: objectName, ExpiresIn: expires, UploadHeaders: headers}, nil
+	link := medialink.URL(medialink.Key(s.Config.Auth.AccessSecret, "PUT"), "PUT", media.Id, kind, media.OwnerId, time.Now())
+	return &types.UploadCredentialResp{MediaId: media.Id, UploadUrl: link, ObjectName: key, UploadHeaders: map[string]string{"Content-Type": req.ContentType}, ExpiresIn: int64(medialink.Lifetime.Seconds())}, nil
 }
 
-func CompleteUpload(ctx context.Context, svcCtx *svc.ServiceContext, req *types.UploadCompleteReq) (*types.Media, error) {
-	media, err := svcCtx.MediaModel.FindOne(ctx, req.Id)
+func present(s *svc.ServiceContext, m *model.Media) *types.Media {
+	v := toMedia(m)
+	if m.Status == "ready" && accountForKey(m.ObjectName) == "user" {
+		v.PlaybackUrl = medialink.URL(medialink.Key(s.Config.Auth.AccessSecret, "GET"), "GET", m.Id, "user", m.OwnerId, time.Now())
+		v.CoverUrl = ""
+	}
+	return &v
+}
+
+func CompleteUpload(ctx context.Context, s *svc.ServiceContext, req *types.UploadCompleteReq, kind string) (*types.Media, error) {
+	m, err := s.MediaModel.FindOne(ctx, req.Id)
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	if media.OwnerId != req.UserId {
+	if m.OwnerId != req.UserId || accountForKey(m.ObjectName) != kind {
 		return nil, common.ErrForbidden
 	}
-	if media.Status == "ready" {
-		if req.CoverMediaId > 0 && req.CoverMediaId != media.CoverMediaId {
+	if m.Status == "ready" {
+		if req.CoverMediaId > 0 && req.CoverMediaId != m.CoverMediaId {
 			return nil, common.ErrStatusInvalid
 		}
-		result := toMedia(media)
-		return &result, nil
+		return present(s, m), nil
 	}
-	info, err := svcCtx.MediaProvider.Stat(ctx, media.ObjectName)
+	info, err := s.MediaProvider.Stat(ctx, m.ObjectName)
 	if err != nil {
 		return nil, common.NewBizError(40920, "上传对象尚未完成")
 	}
+	if info.Size <= 0 || info.Size != m.FileSize || info.Size > uploadLimit(m.MediaType) || info.ETag == "" {
+		return nil, common.ErrParam
+	}
+	obj, err := s.MediaProvider.Open(ctx, m.ObjectName, info.ETag)
+	if err != nil {
+		return nil, common.ErrSystem
+	}
+	var header [512]byte
+	defer obj.Close()
+	n, err := io.ReadFull(obj, header[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, common.ErrParam
+	}
+	content := http.DetectContentType(header[:n])
+	// ISO base media containers share a signature. Use the registered major brand.
+	if n >= 12 && string(header[4:8]) == "ftyp" {
+		switch string(header[8:12]) {
+		case "M4A ", "M4B ":
+			content = "audio/mp4"
+		case "qt  ":
+			content = "video/quicktime"
+		}
+	}
+	if info.ContentType != m.ContentType || content != m.ContentType || !supportedMedia(m.MediaType, content) {
+		return nil, common.ErrParam
+	}
+	if m.MediaType == "image" {
+		cfg, _, e := image.DecodeConfig(io.MultiReader(bytes.NewReader(header[:n]), io.LimitReader(obj, info.Size-int64(n))))
+		if e != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width) > 40_000_000/int64(cfg.Height) {
+			return nil, common.ErrParam
+		}
+	}
 	coverURL := ""
 	if req.CoverMediaId > 0 {
-		cover, findErr := svcCtx.MediaModel.FindOne(ctx, req.CoverMediaId)
-		if findErr != nil || cover.OwnerId != req.UserId || cover.MediaType != "image" || cover.Status != "ready" {
+		cover, e := s.MediaModel.FindOne(ctx, req.CoverMediaId)
+		if e != nil || kind != "admin" || accountForKey(cover.ObjectName) != kind || cover.OwnerId != m.OwnerId || cover.MediaType != "image" || cover.Status != "ready" {
 			return nil, common.NewBizError(40921, "视频封面不可用")
 		}
 		coverURL = cover.PlaybackUrl
 	}
-	updated, err := svcCtx.MediaModel.Complete(ctx, media.Id, req.UserId, svcCtx.MediaProvider.PublicURL(media.ObjectName), coverURL, req.CoverMediaId, info.Size, info.ContentType)
+	prefix := "private/"
+	if kind == "admin" {
+		prefix = "shared/"
+	}
+	// The conditional copy seals the version whose bytes were inspected. A still-valid PUT can only change staging.
+	final := prefix + strconv.FormatInt(m.Id, 10) + "/" + info.ETag
+	if err = s.MediaProvider.Copy(ctx, m.ObjectName, final, info.ETag); err != nil {
+		return nil, common.ErrStatusInvalid
+	}
+	playback := ""
+	if kind == "admin" {
+		playback = medialink.SharedURL(s.Config.Auth.AccessSecret, m.Id, final)
+	}
+	updated, err := s.MediaModel.Complete(ctx, m.Id, req.UserId, final, playback, coverURL, req.CoverMediaId, info.Size, content)
+	if errors.Is(err, sqlx.ErrNotFound) {
+		updated, err = s.MediaModel.FindOne(ctx, m.Id)
+		if err == nil && updated.Status != "ready" {
+			return nil, common.ErrStatusInvalid
+		}
+	}
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	result := toMedia(updated)
-	return &result, nil
+	if strings.HasPrefix(m.ObjectName, "incoming/") {
+		_ = s.MediaProvider.Remove(ctx, m.ObjectName)
+	}
+	return present(s, updated), nil
 }
 
-func GetMedia(ctx context.Context, svcCtx *svc.ServiceContext, id int64, requester string) (*types.Media, error) {
-	media, err := svcCtx.MediaModel.FindOne(ctx, id)
+func canReadMedia(m *model.Media, requester, kind string) bool {
+	return requester != "" && ((kind == accountForKey(m.ObjectName) && requester == m.OwnerId) || (strings.HasPrefix(m.ObjectName, "shared/") && m.Status == "ready" && m.AuditStatus == "approved"))
+}
+func GetMedia(ctx context.Context, s *svc.ServiceContext, id int64, requester, kind string) (*types.Media, error) {
+	m, err := s.MediaModel.FindOne(ctx, id)
 	if err != nil {
 		return nil, mapNotFound(err)
 	}
-	if !canReadMedia(media, requester) {
+	if !canReadMedia(m, requester, kind) {
 		return nil, common.ErrForbidden
 	}
-	result := toMedia(media)
-	return &result, nil
-}
-
-func canReadMedia(media *model.Media, requester string) bool {
-	return requester == media.OwnerId || (requester != "" && media.Status == "ready" && media.AuditStatus == "approved")
+	return present(s, m), nil
 }
 
 func TranscodeCallback(ctx context.Context, svcCtx *svc.ServiceContext, req *types.MediaCallbackReq) (*types.EmptyResp, error) {
@@ -92,6 +192,9 @@ func TranscodeCallback(ctx context.Context, svcCtx *svc.ServiceContext, req *typ
 	media, err := svcCtx.MediaModel.FindOne(ctx, req.MediaId)
 	if err != nil {
 		return nil, mapNotFound(err)
+	}
+	if !strings.HasPrefix(media.ObjectName, "shared/") {
+		return nil, common.ErrForbidden
 	}
 	applyTranscodeCallback(media, req)
 	if err := svcCtx.MediaModel.UpdateTranscode(ctx, media); err != nil {
@@ -125,10 +228,6 @@ func AuditCallback(ctx context.Context, svcCtx *svc.ServiceContext, req *types.A
 		return nil, common.ErrSystem
 	}
 	return &types.EmptyResp{Success: true}, nil
-}
-
-func validMediaType(value string) bool {
-	return value == "image" || value == "video" || value == "audio"
 }
 
 func validTranscodeStatus(value string) bool {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/askxuan/common/medialink"
 	"strings"
+	"time"
 
 	"github.com/askxuan/ai-service/internal/agent"
 	"github.com/askxuan/ai-service/internal/model"
@@ -165,7 +167,7 @@ func (l *SessionDetailLogic) Detail(req *types.SessionDetailReq) (*types.Session
 	}
 	resp := &types.SessionDetailResp{Session: toTypesSession(*s), Messages: make([]types.AIMessage, 0, len(messages))}
 	for _, m := range messages {
-		resp.Messages = append(resp.Messages, toTypesMessage(*m))
+		resp.Messages = append(resp.Messages, ownedMessage(l.svcCtx, s.UserId, *m))
 	}
 	return resp, nil
 }
@@ -196,6 +198,24 @@ func (l *SessionDeleteLogic) Delete(req *types.SessionDeleteReq) (*types.IdResp,
 func toTypesSession(s model.AISession) types.AISession {
 	return types.AISession{Id: s.Id, SessionNo: s.SessionNo, UserId: s.UserId, SkillCode: s.SkillCode, SelectionMode: s.SelectionMode, SkillVersion: s.SkillVersion, Title: s.Title, Status: s.Status, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }
+func attachmentURL(s *svc.ServiceContext, owner string, a types.AIImageAttachment, internal bool) string {
+	if a.MediaId <= 0 {
+		return a.URL
+	}
+	path := medialink.URL(medialink.Key(s.Config.Auth.AccessSecret, "GET"), "GET", a.MediaId, "user", owner, time.Now())
+	if internal {
+		return "http://askxuan-media-service:8100" + path
+	}
+	return path
+}
+func ownedMessage(s *svc.ServiceContext, owner string, m model.AIMessage) types.AIMessage {
+	v := toTypesMessage(m)
+	for i, a := range v.Attachments {
+		v.Attachments[i].URL = attachmentURL(s, owner, a, false)
+	}
+	return v
+}
+
 func toTypesMessage(m model.AIMessage) types.AIMessage {
 	var inputs map[string]interface{}
 	var agentState *types.AIAgentState

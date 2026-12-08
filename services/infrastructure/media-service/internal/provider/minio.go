@@ -2,9 +2,8 @@ package provider
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"strings"
-	"time"
 
 	"github.com/askxuan/media-service/internal/config"
 	"github.com/minio/minio-go/v7"
@@ -12,11 +11,8 @@ import (
 )
 
 type MinIOProvider struct {
-	client        *minio.Client
-	presignClient *minio.Client
-	bucket        string
-	expires       int64
-	publicBaseURL string
+	client *minio.Client
+	bucket string
 }
 
 func NewMinIOProvider(c config.MinIOConf) (*MinIOProvider, error) {
@@ -30,59 +26,63 @@ func NewMinIOProvider(c config.MinIOConf) (*MinIOProvider, error) {
 	if err != nil {
 		return nil, err
 	}
-	presignEndpoint := c.PresignEndpoint
-	if presignEndpoint == "" {
-		presignEndpoint = c.Endpoint
-	}
-	presignClient, err := minio.New(presignEndpoint, &minio.Options{
-		Creds: credentials.NewStaticV4(c.AccessKey, c.SecretKey, ""), Secure: c.PresignUseSSL, Region: region,
-	})
-	if err != nil {
-		return nil, err
-	}
-	expires := c.PresignExpire
-	if expires <= 0 {
-		expires = 900
-	}
-	p := &MinIOProvider{client: client, presignClient: presignClient, bucket: c.Bucket, expires: expires, publicBaseURL: strings.TrimRight(c.PublicBaseURL, "/")}
-	if err := p.ensureBucket(context.Background()); err != nil {
-		return nil, err
+	p := &MinIOProvider{client: client, bucket: c.Bucket}
+	for _, bucket := range []string{c.Bucket, c.Bucket + "-private"} {
+		if err := p.ensureBucket(context.Background(), bucket); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
 
+// Older releases can reinstate their bucket's public policy during rollback.
+func (p *MinIOProvider) bucketFor(key string) string {
+	if strings.HasPrefix(strings.TrimPrefix(key, "incoming/"), "private/") {
+		return p.bucket + "-private"
+	}
+	return p.bucket
+}
+
 func (p *MinIOProvider) Name() string { return "local_minio" }
 
-func (p *MinIOProvider) PrepareUpload(ctx context.Context, objectName, contentType string) (string, map[string]string, int64, error) {
-	presigned, err := p.presignClient.PresignedPutObject(ctx, p.bucket, objectName, time.Duration(p.expires)*time.Second)
-	if err != nil {
-		return "", nil, 0, err
+func (p *MinIOProvider) Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error {
+	_, err := p.client.PutObject(ctx, p.bucketFor(key), key, r, size, minio.PutObjectOptions{ContentType: mime})
+	return err
+}
+func (p *MinIOProvider) Open(ctx context.Context, key, etag string) (io.ReadSeekCloser, error) {
+	opts := minio.GetObjectOptions{}
+	if etag != "" {
+		if err := opts.SetMatchETag(etag); err != nil {
+			return nil, err
+		}
 	}
-	return presigned.String(), map[string]string{"Content-Type": contentType}, p.expires, nil
+	return p.client.GetObject(ctx, p.bucketFor(key), key, opts)
+}
+func (p *MinIOProvider) Copy(ctx context.Context, src, dst, etag string) error {
+	_, err := p.client.CopyObject(ctx, minio.CopyDestOptions{Bucket: p.bucketFor(dst), Object: dst}, minio.CopySrcOptions{Bucket: p.bucketFor(src), Object: src, MatchETag: etag})
+	return err
+}
+func (p *MinIOProvider) Remove(ctx context.Context, key string) error {
+	return p.client.RemoveObject(ctx, p.bucketFor(key), key, minio.RemoveObjectOptions{})
 }
 
 func (p *MinIOProvider) Stat(ctx context.Context, objectName string) (ObjectInfo, error) {
-	info, err := p.client.StatObject(ctx, p.bucket, objectName, minio.StatObjectOptions{})
+	info, err := p.client.StatObject(ctx, p.bucketFor(objectName), objectName, minio.StatObjectOptions{})
 	if err != nil {
 		return ObjectInfo{}, err
 	}
 	return ObjectInfo{Size: info.Size, ContentType: info.ContentType, ETag: info.ETag}, nil
 }
 
-func (p *MinIOProvider) PublicURL(objectName string) string {
-	return p.publicBaseURL + "/" + strings.TrimLeft(objectName, "/")
-}
-
-func (p *MinIOProvider) ensureBucket(ctx context.Context) error {
-	exists, err := p.client.BucketExists(ctx, p.bucket)
+func (p *MinIOProvider) ensureBucket(ctx context.Context, bucket string) error {
+	exists, err := p.client.BucketExists(ctx, bucket)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		if err := p.client.MakeBucket(ctx, p.bucket, minio.MakeBucketOptions{}); err != nil {
+		if err := p.client.MakeBucket(ctx, bucket, minio.MakeBucketOptions{}); err != nil {
 			return err
 		}
 	}
-	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject"],"Resource":["arn:aws:s3:::%s/*"]}]}`, p.bucket)
-	return p.client.SetBucketPolicy(ctx, p.bucket, policy)
+	return p.client.SetBucketPolicy(ctx, bucket, "")
 }

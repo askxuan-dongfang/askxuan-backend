@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,23 @@ import (
 // RegisterHandlers 注册 ai 服务路由
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	server.Use(middleware.CorsFunc)
+	customer := (&middleware.AuthConfig{Secret: svcCtx.Config.Auth.AccessSecret}).CustomerFunc
+	server.Use(func(next http.HandlerFunc) http.HandlerFunc {
+		verified := customer(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("X-User-Type", "user")
+			r.Header.Set("X-User-Id", strconv.FormatInt(middleware.UserIDFromCtx(r.Context()), 10))
+			next(w, r)
+		})
+		return func(w http.ResponseWriter, r *http.Request) {
+			for _, prefix := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan"} {
+				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+					verified(w, r)
+					return
+				}
+			}
+			next(w, r)
+		}
+	})
 	registerReports(server, svcCtx)
 	registerReportPrices(server, svcCtx)
 	registerExperiences(server, svcCtx)

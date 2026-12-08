@@ -9,7 +9,11 @@ import (
 	"github.com/askxuan/ai-service/internal/model"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/svc"
+	"github.com/askxuan/ai-service/internal/types"
+	"github.com/askxuan/common/medialink"
 	"github.com/google/uuid"
+	neturl "net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +31,13 @@ func ParseFloorPlan(ctx context.Context, s *svc.ServiceContext, user, url string
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if u, e := neturl.Parse(url); e == nil && strings.HasPrefix(u.Path, medialink.Prefix) {
+		id, e := strconv.ParseInt(strings.TrimPrefix(u.Path, medialink.Prefix), 10, 64)
+		if e != nil || id <= 0 {
+			return out, errors.New("invalid media reference")
+		}
+		url = attachmentURL(s, user, types.AIImageAttachment{MediaId: id}, true)
+	}
 	images, err := s.ImageLoader.Load(ctx, []string{url})
 	if err != nil {
 		return out, err
