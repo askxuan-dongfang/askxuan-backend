@@ -31,10 +31,10 @@ type SystemAnnouncement struct {
 
 // AnnouncementModel 系统公告模型接口
 type AnnouncementModel interface {
-	ListPublished(ctx context.Context, aType, audience string, page, size int) ([]*SystemAnnouncement, int64, error)
+	ListPublished(ctx context.Context, aType, audience string, includeAll bool, page, size int) ([]*SystemAnnouncement, int64, error)
 	ListAll(ctx context.Context, page, size int) ([]*SystemAnnouncement, int64, error)
 	Insert(ctx context.Context, a *SystemAnnouncement) (int64, error)
-	UpdateStatus(ctx context.Context, id int64, status string) error
+	UpdateStatus(ctx context.Context, id int64, status string) (bool, error)
 }
 
 type defaultAnnouncementModel struct {
@@ -50,18 +50,21 @@ func NewAnnouncementModel(conn sqlx.SqlConn) AnnouncementModel {
 const announcementRows = "id, title, content, type, target_audience, status, IFNULL(publish_time, '') AS publish_time, create_time, update_time"
 
 // ListPublished 查询已发布公告列表，支持按 type/target_audience 筛选，按 publish_time 倒序
-func (m *defaultAnnouncementModel) ListPublished(ctx context.Context, aType, audience string, page, size int) ([]*SystemAnnouncement, int64, error) {
+func (m *defaultAnnouncementModel) ListPublished(ctx context.Context, aType, audience string, includeAll bool, page, size int) ([]*SystemAnnouncement, int64, error) {
 	where := "WHERE status = ?"
 	args := []interface{}{AnnouncementStatusPublished}
 	if aType != "" {
 		where += " AND type = ?"
 		args = append(args, aType)
 	}
-	if audience != "" {
+	if audience != "" && includeAll {
+		where += " AND target_audience IN (?, 'all')"
+		args = append(args, audience)
+	} else if audience != "" {
 		where += " AND target_audience = ?"
 		args = append(args, audience)
 	}
-	return m.queryPage(ctx, where, args, "ORDER BY publish_time DESC", page, size)
+	return m.queryPage(ctx, where, args, "ORDER BY publish_time DESC, id DESC", page, size)
 }
 
 // ListAll 查询全部公告列表，按 create_time 倒序
@@ -126,13 +129,12 @@ func (m *defaultAnnouncementModel) Insert(ctx context.Context, data *SystemAnnou
 }
 
 // UpdateStatus 更新公告状态，status='published' 时同时设置 publish_time=NOW()
-func (m *defaultAnnouncementModel) UpdateStatus(ctx context.Context, id int64, status string) error {
-	if status == AnnouncementStatusPublished {
-		const query = `UPDATE ` + announcementTable + ` SET status = ?, publish_time = NOW() WHERE id = ?`
-		_, err := m.conn.ExecCtx(ctx, query, status, id)
-		return err
+func (m *defaultAnnouncementModel) UpdateStatus(ctx context.Context, id int64, status string) (bool, error) {
+	const query = `UPDATE ` + announcementTable + ` SET publish_time=IF(?='published',NOW(),publish_time), status=? WHERE id=? AND status<>?`
+	result, err := m.conn.ExecCtx(ctx, query, status, status, id, status)
+	if err != nil {
+		return false, err
 	}
-	const query = `UPDATE ` + announcementTable + ` SET status = ? WHERE id = ?`
-	_, err := m.conn.ExecCtx(ctx, query, status, id)
-	return err
+	count, err := result.RowsAffected()
+	return count > 0, err
 }

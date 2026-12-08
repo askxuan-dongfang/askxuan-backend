@@ -28,7 +28,7 @@ func NewAnnouncementListLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 }
 
 func (l *AnnouncementListLogic) AnnouncementList(req *types.AnnouncementListReq) (resp *types.AnnouncementListResp, err error) {
-	list, total, err := l.svcCtx.AnnouncementModel.ListPublished(l.ctx, req.Type, req.TargetAudience, req.Page, req.Size)
+	list, total, err := l.svcCtx.AnnouncementModel.ListPublished(l.ctx, req.Type, req.TargetAudience, req.IncludeAll, req.Page, req.Size)
 	if err != nil {
 		l.Errorf("查询公告列表失败: %v", err)
 		return nil, common.ErrSystem

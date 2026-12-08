@@ -1673,6 +1673,21 @@ CREATE TABLE IF NOT EXISTS `askxuan_booking`.`event_outbox` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约域事务发件箱';
 CREATE TABLE IF NOT EXISTS `askxuan_payment`.`event_outbox` LIKE `askxuan_booking`.`event_outbox`;
 CREATE TABLE IF NOT EXISTS `askxuan_diy`.`event_outbox` LIKE `askxuan_booking`.`event_outbox`;
+CREATE TABLE IF NOT EXISTS `askxuan_message`.`event_outbox` LIKE `askxuan_booking`.`event_outbox`;
+
+CREATE TABLE IF NOT EXISTS `askxuan_message`.`web_push_subscription` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `user_id` VARCHAR(32) NOT NULL,
+  `audience` VARCHAR(16) NOT NULL,
+  `endpoint_hash` BINARY(32) NOT NULL,
+  `endpoint` VARCHAR(2048) NOT NULL,
+  `p256dh` VARCHAR(128) NOT NULL,
+  `auth` VARCHAR(32) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_endpoint` (`endpoint_hash`),
+  KEY `idx_web_push_user` (`user_id`),
+  KEY `idx_web_push_audience` (`audience`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 初始化库中的演示历史事实仅登记为已发送基线，防止服务首次启动时重放旧通知。
 INSERT IGNORE INTO `askxuan_booking`.`event_outbox`

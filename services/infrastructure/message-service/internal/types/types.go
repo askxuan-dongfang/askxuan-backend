@@ -13,6 +13,7 @@ type AnnouncementCreateReq struct {
 type AnnouncementListReq struct {
 	Type           string `form:"type,optional"`
 	TargetAudience string `form:"targetAudience,optional"`
+	IncludeAll     bool   `form:"includeAll,optional"`
 	Page           int    `form:"page,default=1"`
 	Size           int    `form:"size,default=20"`
 }
@@ -119,11 +120,12 @@ type PushLog struct {
 }
 
 type PushLogListReq struct {
-	UserId  string `form:"userId,optional"`
-	Status  string `form:"status,optional"`
-	BizType string `form:"bizType,optional"`
-	Page    int    `form:"page,default=1"`
-	Size    int    `form:"size,default=20"`
+	PushType string `form:"pushType,optional"`
+	UserId   string `form:"userId,optional"`
+	Status   string `form:"status,optional"`
+	BizType  string `form:"bizType,optional"`
+	Page     int    `form:"page,default=1"`
+	Size     int    `form:"size,default=20"`
 }
 
 type PushLogListResp struct {
