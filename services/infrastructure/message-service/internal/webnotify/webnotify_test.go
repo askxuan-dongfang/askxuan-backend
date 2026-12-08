@@ -17,6 +17,22 @@ type providerFunc func(*http.Request) (*http.Response, error)
 
 func (f providerFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
+func TestChromiumStagingEndpoint(t *testing.T) {
+	for _, endpoint := range []string{
+		"https://jmt17.google.com/",
+		"https://jmt17.google.com/fcm/send/",
+		"https://jmt17.google.com/fcm/send/../unrelated",
+		"https://jmt17.google.com.example.test/fcm/send/test",
+	} {
+		if validEndpoint(endpoint) {
+			t.Errorf("accepted unrelated endpoint %s", endpoint)
+		}
+	}
+	if !validEndpoint("https://jmt17.google.com/fcm/send/test:APA91bG-test_123") {
+		t.Error("rejected Chromium staging endpoint")
+	}
+}
+
 func TestProviderRequestUsesEncryptedNotification(t *testing.T) {
 	private, public, err := webpush.GenerateVAPIDKeys()
 	if err != nil {

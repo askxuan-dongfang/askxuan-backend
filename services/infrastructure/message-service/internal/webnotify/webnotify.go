@@ -65,6 +65,10 @@ func validEndpoint(endpoint string) bool {
 		return false
 	}
 	host := address.Hostname()
+	if host == "jmt17.google.com" {
+		token, ok := strings.CutPrefix(address.Path, "/fcm/send/")
+		return ok && token != "" && !strings.ContainsAny(token, "/.")
+	}
 	return host == "fcm.googleapis.com" || host == "webpush.googleapis.com" || host == "updates.push.services.mozilla.com" ||
 		strings.HasSuffix(host, ".push.apple.com") || strings.HasSuffix(host, ".notify.windows.com")
 }
