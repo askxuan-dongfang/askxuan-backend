@@ -65,7 +65,7 @@ func (m *defaultMessageModel) List(ctx context.Context, userId string, isRead in
 	}
 
 	offset := (page - 1) * size
-	listQuery := fmt.Sprintf("SELECT %s FROM %s %s ORDER BY create_time DESC LIMIT ?, ?", messageRows, messageTable, where)
+	listQuery := fmt.Sprintf("SELECT %s FROM %s %s ORDER BY create_time DESC, id DESC LIMIT ?, ?", messageRows, messageTable, where)
 	listArgs := append(args, offset, size)
 	var list []*Message
 	if err := m.conn.QueryRowsCtx(ctx, &list, listQuery, listArgs...); err != nil {

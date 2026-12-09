@@ -4,7 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"strings"
+	"strconv"
 
 	"github.com/askxuan/common"
 	"github.com/askxuan/common/middleware"
@@ -25,9 +25,11 @@ func RegisterHandlers(server *rest.Server, s *svc.ServiceContext) {
 		{Method: http.MethodGet, Path: "/api/v1/community/masters/following", Handler: myFollowing(s)},
 		{Method: http.MethodGet, Path: "/api/v1/admin/masters/community/posts", Handler: masterPosts(s)}, {Method: http.MethodPost, Path: "/api/v1/admin/masters/community/posts", Handler: createPost(s)},
 		{Method: http.MethodPut, Path: "/api/v1/admin/masters/community/posts/:id", Handler: updatePost(s)}, {Method: http.MethodPut, Path: "/api/v1/admin/masters/community/posts/:id/status", Handler: postStatus(s)},
+	})
+	server.AddRoutes(rest.WithMiddleware(moderator(s.Config.Auth.AccessSecret, s.Config.Auth.ReviewService), []rest.Route{
 		{Method: http.MethodGet, Path: "/api/v1/admin/platform/community/posts", Handler: adminPosts(s)}, {Method: http.MethodPut, Path: "/api/v1/admin/platform/community/posts/:id/approve", Handler: reviewPost(s, "approved")}, {Method: http.MethodPut, Path: "/api/v1/admin/platform/community/posts/:id/reject", Handler: reviewPost(s, "rejected")},
 		{Method: http.MethodGet, Path: "/api/v1/admin/platform/community/comments", Handler: adminComments(s)}, {Method: http.MethodPut, Path: "/api/v1/admin/platform/community/comments/:id/approve", Handler: reviewComment(s, "approved")}, {Method: http.MethodPut, Path: "/api/v1/admin/platform/community/comments/:id/reject", Handler: reviewComment(s, "rejected")},
-	})
+	}...))
 }
 func myFollowing(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -205,10 +207,6 @@ func postStatus(s *svc.ServiceContext) http.HandlerFunc {
 }
 func adminPosts(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if e := requirePlatformRole(r); e != nil {
-			respond(w, nil, e)
-			return
-		}
 		var q types.AdminListReq
 		if !parse(w, r, &q) {
 			return
@@ -219,10 +217,6 @@ func adminPosts(s *svc.ServiceContext) http.HandlerFunc {
 }
 func adminComments(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if e := requirePlatformRole(r); e != nil {
-			respond(w, nil, e)
-			return
-		}
 		var q types.AdminCommentListReq
 		if !parse(w, r, &q) {
 			return
@@ -233,53 +227,50 @@ func adminComments(s *svc.ServiceContext) http.HandlerFunc {
 }
 func reviewPost(s *svc.ServiceContext, status string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if e := requirePlatformRole(r); e != nil {
-			respond(w, nil, e)
-			return
-		}
 		var q types.AdminReviewReq
 		if !parse(w, r, &q) {
 			return
 		}
-		if id := r.Header.Get("X-User-Id"); id != "" {
-			q.AuditorId = id
-		} else if id := r.Header.Get("X-Auditor-Id"); id != "" {
-			q.AuditorId = id
-		}
+		q.AuditorId = auditor(r)
 		v, e := logic.ReviewPost(r.Context(), s, &q, status)
 		respond(w, v, e)
 	}
 }
 func reviewComment(s *svc.ServiceContext, status string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if e := requirePlatformRole(r); e != nil {
-			respond(w, nil, e)
-			return
-		}
 		var q types.AdminReviewReq
 		if !parse(w, r, &q) {
 			return
 		}
-		if id := r.Header.Get("X-User-Id"); id != "" {
-			q.AuditorId = id
-		} else if id := r.Header.Get("X-Auditor-Id"); id != "" {
-			q.AuditorId = id
-		}
+		q.AuditorId = auditor(r)
 		v, e := logic.ReviewComment(r.Context(), s, &q, status)
 		respond(w, v, e)
 	}
 }
-func requirePlatformRole(r *http.Request) error {
-	if r.Header.Get("X-User-Id") == "" {
-		return nil
+func moderator(secret, reviewService string) func(http.HandlerFunc) http.HandlerFunc {
+	auth := &middleware.AuthConfig{Secret: secret}
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return auth.AuthFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims := middleware.AdminClaimsFromCtx(r.Context())
+			human := claims.UserType == "admin" && claims.UserId > 0 && (claims.HasRole("platform_super") || claims.HasRole("platform_service"))
+			service := reviewService != "" && claims.UserType == "service" && claims.UserId == 0 && claims.Issuer == reviewService && claims.ClientID == reviewService && claims.HasRole("platform_service")
+			if !human && !service {
+				common.JsonError(w, common.ErrRoleForbidden)
+				return
+			}
+			next(w, r)
+		})
 	}
-	for _, role := range strings.Split(r.Header.Get("X-User-Roles"), ",") {
-		if role == "platform_super" || role == "platform_service" {
-			return nil
-		}
-	}
-	return common.ErrRoleForbidden
 }
+
+func auditor(r *http.Request) string {
+	claims := middleware.AdminClaimsFromCtx(r.Context())
+	if claims.UserType == "service" {
+		return claims.ClientID
+	}
+	return strconv.FormatInt(claims.UserId, 10)
+}
+
 func owner(r *http.Request, requested string) (string, error) {
 	trusted := r.Header.Get("X-User-Id")
 	if trusted != "" {

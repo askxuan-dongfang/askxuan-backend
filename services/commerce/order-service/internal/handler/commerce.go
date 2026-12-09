@@ -14,7 +14,6 @@ import (
 
 func registerCommerce(server *rest.Server, s *svc.ServiceContext) {
 	auth := &middleware.AuthConfig{Secret: s.Config.AuthSecret}
-	customer := &middleware.AdminAuthConfig{AllowedRoles: []string{"customer"}}
 	admin := &middleware.AdminAuthConfig{AllowedRoles: []string{"shop_admin", "platform_super"}}
 	for _, op := range []struct {
 		method, path, action string
@@ -26,11 +25,11 @@ func registerCommerce(server *rest.Server, s *svc.ServiceContext) {
 	} {
 		h := commerceReturnHandler(s, op.action)
 		if op.admin {
-			h = admin.AdminAuthFunc(h)
+			h = auth.AuthFunc(admin.AdminAuthFunc(h))
 		} else {
-			h = customer.AdminAuthFunc(h)
+			h = auth.CustomerFunc(h)
 		}
-		server.AddRoute(rest.Route{Method: op.method, Path: op.path, Handler: auth.AuthFunc(h)})
+		server.AddRoute(rest.Route{Method: op.method, Path: op.path, Handler: h})
 	}
 }
 func commerceReturnHandler(s *svc.ServiceContext, action string) http.HandlerFunc {

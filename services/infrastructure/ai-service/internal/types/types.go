@@ -1,6 +1,10 @@
 package types
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/askxuan/ai-service/internal/platformcatalog"
+)
 
 // AISkill AI 问事技能
 type AISkill struct {
@@ -94,12 +98,28 @@ type SessionDetailReq struct {
 
 // AIMessage 对话消息
 type AIAgentState struct {
-	References    json.RawMessage `json:"references,omitempty"`
-	Context       json.RawMessage `json:"context,omitempty"`
-	Runtime       string          `json:"runtime"`
-	ModelCalls    int             `json:"modelCalls"`
-	ToolCalls     int             `json:"toolCalls"`
-	Clarification json.RawMessage `json:"clarification,omitempty"`
+	References      json.RawMessage             `json:"references,omitempty"`
+	Context         json.RawMessage             `json:"context,omitempty"`
+	Runtime         string                      `json:"runtime"`
+	ModelCalls      int                         `json:"modelCalls"`
+	ToolCalls       int                         `json:"toolCalls"`
+	Clarification   json.RawMessage             `json:"clarification,omitempty"`
+	Recommendations []platformcatalog.Candidate `json:"recommendations,omitempty"`
+}
+
+type AIPlatformCapabilitiesResp struct {
+	Version int64                        `json:"version"`
+	List    []platformcatalog.Capability `json:"list"`
+}
+
+func AssistantAgentState(inputJSON string) *AIAgentState {
+	var state struct {
+		Agent *AIAgentState `json:"_agent"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &state) != nil {
+		return nil
+	}
+	return state.Agent
 }
 
 type AIMessage struct {

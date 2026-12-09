@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/askxuan/common/medialink"
 	"strings"
+	"time"
 
 	"github.com/askxuan/ai-service/internal/agent"
 	"github.com/askxuan/ai-service/internal/model"
@@ -165,7 +167,7 @@ func (l *SessionDetailLogic) Detail(req *types.SessionDetailReq) (*types.Session
 	}
 	resp := &types.SessionDetailResp{Session: toTypesSession(*s), Messages: make([]types.AIMessage, 0, len(messages))}
 	for _, m := range messages {
-		resp.Messages = append(resp.Messages, toTypesMessage(*m))
+		resp.Messages = append(resp.Messages, ownedMessage(l.svcCtx, s.UserId, *m))
 	}
 	return resp, nil
 }
@@ -196,20 +198,36 @@ func (l *SessionDeleteLogic) Delete(req *types.SessionDeleteReq) (*types.IdResp,
 func toTypesSession(s model.AISession) types.AISession {
 	return types.AISession{Id: s.Id, SessionNo: s.SessionNo, UserId: s.UserId, SkillCode: s.SkillCode, SelectionMode: s.SelectionMode, SkillVersion: s.SkillVersion, Title: s.Title, Status: s.Status, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }
+func attachmentURL(s *svc.ServiceContext, owner string, a types.AIImageAttachment, internal bool) string {
+	if a.MediaId <= 0 {
+		return a.URL
+	}
+	path := medialink.URL(medialink.Key(s.Config.Auth.AccessSecret, "GET"), "GET", a.MediaId, "user", owner, time.Now())
+	if internal {
+		return "http://askxuan-media-service:8100" + path
+	}
+	return path
+}
+func ownedMessage(s *svc.ServiceContext, owner string, m model.AIMessage) types.AIMessage {
+	v := toTypesMessage(m)
+	for i, a := range v.Attachments {
+		v.Attachments[i].URL = attachmentURL(s, owner, a, false)
+	}
+	return v
+}
+
 func toTypesMessage(m model.AIMessage) types.AIMessage {
-	inputs := map[string]interface{}{}
-	_ = json.Unmarshal([]byte(m.InputJSON), &inputs)
+	var inputs map[string]interface{}
+	var agentState *types.AIAgentState
+	if m.Role != model.RoleAssistant {
+		_ = json.Unmarshal([]byte(m.InputJSON), &inputs)
+	} else if m.Status == model.MessageStatusCompleted {
+		agentState = types.AssistantAgentState(m.InputJSON)
+	}
 	attachments := []types.AIImageAttachment{}
 	_ = json.Unmarshal([]byte(m.AttachmentsJSON), &attachments)
-	var metadata struct {
-		Agent *types.AIAgentState `json:"_agent"`
-	}
-	if m.Role == model.RoleAssistant {
-		_ = json.Unmarshal([]byte(m.InputJSON), &metadata)
-		inputs = map[string]interface{}{}
-	}
 	return types.AIMessage{
-		Agent: metadata.Agent,
+		Agent: agentState,
 		Id:    m.Id, SessionId: m.SessionId, Role: m.Role, Content: m.Content, Inputs: inputs, Attachments: attachments, RunId: m.RunId, Stage: m.Stage,
 		Tokens: m.Tokens, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 		Provider: m.Provider, Model: m.Model, CostMicros: m.CostMicros, FinishReason: m.FinishReason,

@@ -14,6 +14,7 @@ import (
 	"github.com/askxuan/ai-service/internal/agent"
 	"github.com/askxuan/ai-service/internal/einopoc"
 	business "github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -51,6 +52,9 @@ type Input struct {
 	WebRead                         func(context.Context, string) (string, error)
 	WebSearchRequested              bool
 	References                      func(context.Context, string, string) (string, error)
+	PlatformLookup                  platformcatalog.LookupFunc
+	PlatformCapabilities            []platformcatalog.CapabilityPolicy
+	PlatformHistory                 []string // Earlier customer-authored questions in this session, oldest first.
 	KnowledgeEnabled, MemoryEnabled bool
 	RequestedSkill                  string // Explicit first-turn calculation entry; never inferred from model prose.
 	ContextWindow, OutputTokens     int
@@ -75,6 +79,7 @@ type Outcome struct {
 	Clarification         *Clarification
 	Usage                 provider.Response
 	ModelCalls, ToolCalls int
+	Recommendations       []platformcatalog.Candidate
 }
 
 const maxModelCalls = 4
@@ -168,6 +173,14 @@ func Execute(ctx context.Context, chat model.BaseChatModel, input Input, mcp ein
 	if input.Report != nil {
 		tools = append(tools, &reportTool{report: *input.Report, hooks: hooks})
 	}
+	if input.PlatformLookup != nil {
+		input.Instruction += "\n平台目录以本轮工具返回为准。当前没有对应的查询能力时，不承诺平台价格、库存或预约场次。"
+	}
+	platform := platformTurn(input, hooks, time.Now())
+	if platform != nil {
+		tools = append(tools, platform)
+		input.Instruction += "\n用户明确要求查找问玄平台内容时，先在 lookup_platform_catalog 提供的范围内核实。只传用户明确提出的公开名称、类别和粗粒度地区条件；当前条件覆盖前文。缺少关键条件时问清楚。候选由应用展示，回答只说明实际查得的选择，不编造价格、库存、预约时段、商品链接或购买结果。目录未命中或不可用时如实说明；预约、购买和付款由用户打开对应页面自行确认。"
+	}
 	for _, t := range tools {
 		info, err := t.Info(ctx)
 		if err != nil {
@@ -216,6 +229,10 @@ func Execute(ctx context.Context, chat model.BaseChatModel, input Input, mcp ein
 		clarification.Question = result.Question
 		out.Clarification = clarification
 		out.Text = result.Question
+	} else if platform != nil {
+		platform.mu.Lock()
+		out.Recommendations = append(out.Recommendations, platform.items...)
+		platform.mu.Unlock()
 	}
 	return out, nil
 }

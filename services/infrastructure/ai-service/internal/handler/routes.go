@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/askxuan/ai-service/internal/logic"
+	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/ai-service/internal/types"
@@ -21,6 +24,23 @@ import (
 // RegisterHandlers 注册 ai 服务路由
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	server.Use(middleware.CorsFunc)
+	customer := (&middleware.AuthConfig{Secret: svcCtx.Config.Auth.AccessSecret}).CustomerFunc
+	server.Use(func(next http.HandlerFunc) http.HandlerFunc {
+		verified := customer(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("X-User-Type", "user")
+			r.Header.Set("X-User-Id", strconv.FormatInt(middleware.UserIDFromCtx(r.Context()), 10))
+			next(w, r)
+		})
+		return func(w http.ResponseWriter, r *http.Request) {
+			for _, prefix := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan"} {
+				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+					verified(w, r)
+					return
+				}
+			}
+			next(w, r)
+		}
+	})
 	registerReports(server, svcCtx)
 	registerReportPrices(server, svcCtx)
 	registerExperiences(server, svcCtx)
@@ -33,6 +53,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/api/v1/ai/capabilities", Handler: capabilitiesHandler(svcCtx)},
+		{Method: http.MethodGet, Path: "/api/v1/ai/platform-capabilities", Handler: platformCapabilitiesHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/models", Handler: modelListHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/skills", Handler: skillListHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/api/v1/ai/sessions", Handler: sessionCreateHandler(svcCtx)},
@@ -295,11 +316,17 @@ func messageStreamHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			}
 			switch message.Status {
 			case "completed":
-				writeSSE(w, flusher, "done", map[string]interface{}{
+				payload := map[string]interface{}{
 					"messageId": message.Id, "content": message.Content, "status": message.Status,
 					"promptTokens": message.PromptTokens, "completionTokens": message.CompletionTokens,
 					"provider": message.Provider, "model": message.Model, "costMicros": message.CostMicros, "runId": message.RunId, "stage": message.Stage,
-				})
+				}
+				if message.Role == model.RoleAssistant {
+					if agent := types.AssistantAgentState(message.InputJSON); agent != nil {
+						payload["agent"] = agent
+					}
+				}
+				writeSSE(w, flusher, "done", payload)
 				return
 			case "failed":
 				writeSSE(w, flusher, "error", map[string]interface{}{"messageId": message.Id, "message": message.ErrorMessage, "retryable": true})
@@ -325,7 +352,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 
 func resolveUserID(r *http.Request, requested string) (string, error) {
 	// Customer-owned AI data must not collide with administrator/master numeric IDs.
-	for _, base := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory"} {
+	for _, base := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
 		if (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) && r.Header.Get("X-User-Type") != "user" {
 			return "", common.ErrRoleForbidden
 		}
@@ -389,5 +416,26 @@ func capabilitiesHandler(s *svc.ServiceContext) http.HandlerFunc {
 		}
 		available := runtime.AIConfig.HarnessEnabled && runtime.WebSearchEnabled && runtime.AIConfig.WebSearch.Ready()
 		respond(w, map[string]any{"webSearchAvailable": available}, nil)
+	}
+}
+
+func platformCapabilitiesHandler(s *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		user, err := resolveUserID(r, "")
+		if err != nil {
+			common.JsonError(w, err)
+			return
+		}
+		runtime, err := s.Runtime().AskRuntimeFor(r.Context(), user)
+		if err != nil {
+			common.JsonError(w, common.NewBizError(50301, "智能体配置暂不可用"))
+			return
+		}
+		list := []platformcatalog.Capability{}
+		if runtime.AIConfig.HarnessEnabled && runtime.PlatformCatalog != nil {
+			list = platformcatalog.EnabledCapabilities(runtime.PublishedAgent.PlatformPolicy())
+		}
+		respond(w, types.AIPlatformCapabilitiesResp{Version: runtime.AgentVersion, List: list}, nil)
 	}
 }

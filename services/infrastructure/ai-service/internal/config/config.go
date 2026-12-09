@@ -18,6 +18,7 @@ type MySQLConf struct {
 // Config ai 服务配置
 type Config struct {
 	rest.RestConf
+	Auth  struct{ AccessSecret string }
 	MySQL MySQLConf
 	AI    AIConf
 }

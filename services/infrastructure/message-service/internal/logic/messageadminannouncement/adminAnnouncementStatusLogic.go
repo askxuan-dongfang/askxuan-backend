@@ -7,10 +7,12 @@ import (
 	"context"
 
 	"github.com/askxuan/common"
+	"github.com/askxuan/message-service/internal/model"
 	"github.com/askxuan/message-service/internal/svc"
 	"github.com/askxuan/message-service/internal/types"
 
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
 type AdminAnnouncementStatusLogic struct {
@@ -28,7 +30,17 @@ func NewAdminAnnouncementStatusLogic(ctx context.Context, svcCtx *svc.ServiceCon
 }
 
 func (l *AdminAnnouncementStatusLogic) AdminAnnouncementStatus(req *types.AnnouncementStatusReq) (resp *types.IdResp, err error) {
-	if err := l.svcCtx.AnnouncementModel.UpdateStatus(l.ctx, req.Id, req.Status); err != nil {
+	if req.Id <= 0 || (req.Status != model.AnnouncementStatusPublished && req.Status != "offline") {
+		return nil, common.ErrParamInvalid
+	}
+	err = l.svcCtx.DB.TransactCtx(l.ctx, func(ctx context.Context, tx sqlx.Session) error {
+		changed, err := model.NewAnnouncementModel(sqlx.NewSqlConnFromSession(tx)).UpdateStatus(ctx, req.Id, req.Status)
+		if err != nil || !changed || req.Status != model.AnnouncementStatusPublished {
+			return err
+		}
+		return l.svcCtx.WebPush.QueueAnnouncement(ctx, tx, req.Id)
+	})
+	if err != nil {
 		l.Errorf("更新公告状态失败: %v", err)
 		return nil, common.ErrSystem
 	}

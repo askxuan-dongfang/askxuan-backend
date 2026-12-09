@@ -31,7 +31,7 @@ func (l *AdminPushLogListLogic) AdminPushLogList(req *types.PushLogListReq) (*ty
 		size = 20
 	}
 
-	list, total, err := l.svcCtx.PushLogModel.List(l.ctx, req.UserId, req.Status, req.BizType, page, size)
+	list, total, err := l.svcCtx.PushLogModel.List(l.ctx, req.UserId, req.Status, req.BizType, req.PushType, page, size)
 	if err != nil {
 		l.Errorf("查询推送日志失败: %v", err)
 		return nil, common.ErrSystem

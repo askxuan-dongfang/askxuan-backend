@@ -44,6 +44,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	startConsumers(ctx, svcCtx)
+	svcCtx.WebPush.Start(ctx)
 
 	// 优雅退出
 	go func() {
@@ -125,13 +126,15 @@ func handleBookingNotify(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildBookingMessage(evt.Action, evt.BookingId)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "booking",
 			BizId:   evt.BookingId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 booking 事件生成站内消息: bookingId=%s action=%s userId=%s", evt.BookingId, evt.Action, evt.UserId)
 		return nil
 	}
@@ -145,13 +148,15 @@ func handleOrderNotify(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildOrderMessage(evt.Action, evt.OrderId)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "order",
 			BizId:   evt.OrderId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 order 事件生成站内消息: orderId=%s action=%s userId=%s", evt.OrderId, evt.Action, evt.UserId)
 		return nil
 	}
@@ -165,13 +170,15 @@ func handlePaymentNotify(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildPaymentMessage(evt.Action, evt.OrderNo, evt.Amount)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "payment",
 			BizId:   evt.PaymentNo,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 payment 事件生成站内消息: paymentNo=%s action=%s orderNo=%s userId=%s", evt.PaymentNo, evt.Action, evt.OrderNo, evt.UserId)
 		return nil
 	}
@@ -184,12 +191,14 @@ func handleBlessingComplete(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil // 非 blessing.complete 事件，跳过
 		}
 		title, content := buildBlessingMessage(evt.Status, evt.TaskNo)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			Title:   title,
 			Content: content,
 			BizType: "blessing",
 			BizId:   evt.TaskNo,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 blessing.complete 事件生成站内消息: taskNo=%s status=%s", evt.TaskNo, evt.Status)
 		return nil
 	}
@@ -203,13 +212,15 @@ func handleReviewNotify(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildReviewMessage(evt.Action, evt.TargetType, evt.ReviewId)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "review",
 			BizId:   evt.ReviewId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 review 事件生成站内消息: reviewId=%s action=%s targetType=%s", evt.ReviewId, evt.Action, evt.TargetType)
 		return nil
 	}
@@ -223,13 +234,15 @@ func handleAuditResult(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildAuditMessage(evt.Result, evt.BizType, evt.AuditId)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "audit",
 			BizId:   evt.AuditId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 audit 事件生成站内消息: auditId=%s result=%s bizType=%s", evt.AuditId, evt.Result, evt.BizType)
 		return nil
 	}
@@ -243,13 +256,15 @@ func handleWithdrawalNotify(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildWithdrawalMessage(evt.Status, evt.WithdrawalId, evt.Amount)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			UserId:  evt.UserId,
 			Title:   title,
 			Content: content,
 			BizType: "withdrawal",
 			BizId:   evt.WithdrawalId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 withdrawal 事件生成站内消息: withdrawalId=%s status=%s userId=%s", evt.WithdrawalId, evt.Status, evt.UserId)
 		return nil
 	}
@@ -263,12 +278,14 @@ func handleLogisticsSync(svcCtx *svc.ServiceContext) func([]byte) error {
 			return nil
 		}
 		title, content := buildLogisticsMessage(evt.Status, evt.OrderId, evt.ExpressNo)
-		_, _ = svcCtx.MessageModel.Insert(context.Background(), &model.Message{
+		if err := svcCtx.StoreMessage(context.Background(), &model.Message{
 			Title:   title,
 			Content: content,
 			BizType: "logistics",
 			BizId:   evt.OrderId,
-		})
+		}); err != nil {
+			return err
+		}
 		logx.Infof("消费 logistics 事件生成站内消息: orderId=%s status=%s expressNo=%s", evt.OrderId, evt.Status, evt.ExpressNo)
 		return nil
 	}

@@ -24,7 +24,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	authCfg := &middleware.AuthConfig{Secret: svcCtx.Config.Auth.AccessSecret}
 
 	// ===== C端路由 =====
-	server.AddRoutes(rest.WithMiddleware(authCfg.AuthFunc, []rest.Route{
+	server.AddRoutes(rest.WithMiddleware(authCfg.CustomerFunc, []rest.Route{
 		{Method: http.MethodPost, Path: "/api/v1/payments", Handler: paymentCreateHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/payments/:id", Handler: paymentQueryHandler(svcCtx)},
 	}...))

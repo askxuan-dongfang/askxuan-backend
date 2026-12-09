@@ -2,6 +2,7 @@ package svc
 
 import (
 	"context"
+	"github.com/askxuan/common"
 	"os"
 
 	"github.com/askxuan/ai-service/internal/agent"
@@ -9,6 +10,7 @@ import (
 	"github.com/askxuan/ai-service/internal/config"
 	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/platformcatalog"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/askxuan/ai-service/internal/weknora"
@@ -23,6 +25,7 @@ type ServiceContext struct {
 	KnowledgeBases    []string
 	WeKnora           *weknora.Service
 	Knowledge         *knowledge.Store
+	PlatformCatalog   *platformcatalog.Client
 	WebSearchEnabled  bool
 	KnowledgeEnabled  bool
 	MemoryEnabled     bool
@@ -50,6 +53,9 @@ type ServiceContext struct {
 func NewServiceContext(c config.Config) *ServiceContext {
 	// SQL parameters contain private messages, naming inputs and journal notes.
 	// Keep request metadata logs, but never interpolate these values into SQL logs.
+	if err := common.ValidateJWTSecret(c.Auth.AccessSecret); err != nil {
+		panic(err)
+	}
 	sqlx.DisableLog()
 	db := sqlx.NewMysql(c.MySQL.DataSource)
 	runtimeAI := c.AI.Runtime()
@@ -85,8 +91,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		ops.ValidateRetrieval = wk.ValidateRetrieval
 	}
 	ops.References = references
+	platform, err := platformcatalog.New("")
+	if err != nil {
+		panic(err)
+	}
 	return &ServiceContext{
 		Knowledge:         references,
+		PlatformCatalog:   platform,
 		WeKnora:           wk,
 		Config:            c,
 		DB:                db,

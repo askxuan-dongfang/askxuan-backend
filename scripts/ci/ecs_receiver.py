@@ -413,6 +413,8 @@ def prepare_weknora(spec, candidate):
             for image in pulls:
                 subprocess.run(['docker', 'pull', '--platform', 'linux/amd64', image],
                                stdout=log, stderr=log, timeout=1500, check=True)
+    if 'app' in services and '  knowledge-api:\n' in before['compose.yaml']:
+        services.append('knowledge-api')
     if files or services:
         atomic_json(candidate / 'weknora.rollback.json',
                     {'files': {name: before[name] for name in files}, 'services': services})

@@ -25,7 +25,7 @@ type PushLog struct {
 // PushLogModel 推送日志模型接口
 type PushLogModel interface {
 	Insert(ctx context.Context, p *PushLog) (int64, error)
-	List(ctx context.Context, userId, status, bizType string, page, size int) ([]*PushLog, int64, error)
+	List(ctx context.Context, userId, status, bizType, pushType string, page, size int) ([]*PushLog, int64, error)
 }
 
 type defaultPushLogModel struct {
@@ -52,7 +52,7 @@ func (m *defaultPushLogModel) Insert(ctx context.Context, data *PushLog) (int64,
 	return id, nil
 }
 
-func (m *defaultPushLogModel) List(ctx context.Context, userId, status, bizType string, page, size int) ([]*PushLog, int64, error) {
+func (m *defaultPushLogModel) List(ctx context.Context, userId, status, bizType, pushType string, page, size int) ([]*PushLog, int64, error) {
 	where := "1=1"
 	args := make([]interface{}, 0, 5)
 	if userId != "" {
@@ -66,6 +66,10 @@ func (m *defaultPushLogModel) List(ctx context.Context, userId, status, bizType 
 	if bizType != "" {
 		where += " AND biz_type = ?"
 		args = append(args, bizType)
+	}
+	if pushType != "" {
+		where += " AND push_type = ?"
+		args = append(args, pushType)
 	}
 
 	var total int64

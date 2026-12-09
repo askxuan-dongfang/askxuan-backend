@@ -10,3 +10,6 @@ Telemetry:
   Endpoint: http://localhost:2379
   Sampler: 1.0
   Batcher: jaeger
+
+Auth:
+  AccessSecret: "askxuan-access-secret-change-in-prod"

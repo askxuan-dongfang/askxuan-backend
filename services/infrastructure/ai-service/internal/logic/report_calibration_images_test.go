@@ -210,7 +210,7 @@ func TestReportCalibrationImagesReach32KCandidateAndProtocolRepair(t *testing.T)
 			}
 			s := &svc.ServiceContext{DB: sqlx.NewSqlConnFromDB(db), Provider: p, Models: provider.NewCatalog(p), Guard: agent.NewGuard(20000, nil), ImageLoader: agent.NewImageLoader([]string{"localhost"}, 1024), SkillModel: reportSkills{&model.AISkill{Code: "face_palm", Status: model.SkillStatusEnabled, InputSchema: `{"fields":[]}`, ToolConfig: `{"enabled":false}`}}}
 			s.AIConfig.ContextWindow = tc.window
-			inputs, _ := json.Marshal(map[string]any{"_reportImages": []map[string]any{{"mediaId": 7, "url": imageURL, "contentType": "image/png"}}})
+			inputs, _ := json.Marshal(map[string]any{"_reportImages": []map[string]any{{"mediaId": 0, "url": imageURL, "contentType": "image/png"}}})
 			got, doc, usage, err := executeReport(context.Background(), s, &Report{ID: 1, SkillCode: "face_palm", Question: "核对已授权的合成图像", InputsJSON: string(inputs), ChaptersJSON: `["可见依据","对照","行动"]`})
 			if err != nil || got != body || imageReads.Load() != 1 || writers != 1 || reviews != 2 || doc.ModelCalls != 3 || doc.ToolCalls != 0 || usage.PromptTokens != 25 || usage.CompletionTokens != 16 || usage.ReasoningTokens != 7 {
 				t.Fatalf("changed read/call/usage bounds: err=%v bodyEqual=%t imageReads=%d writers=%d reviews=%d models=%d tools=%d usage=%+v", err, got == body, imageReads.Load(), writers, reviews, doc.ModelCalls, doc.ToolCalls, usage)
