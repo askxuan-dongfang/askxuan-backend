@@ -11,7 +11,7 @@ import (
 	"github.com/askxuan/common"
 )
 
-func selectChatModel(ctx context.Context, s *svc.ServiceContext, sessionID int64, id string, images bool, customerChoice bool) (string, error) {
+func selectChatModel(ctx context.Context, s *svc.ServiceContext, sessionID int64, id string, images bool, customer bool) (string, error) {
 	if sessionID > 0 {
 		history, err := s.ConversationModel.ListAllMessages(ctx, sessionID)
 		if err != nil {
@@ -37,16 +37,18 @@ func selectChatModel(ctx context.Context, s *svc.ServiceContext, sessionID int64
 		}
 	}
 	catalog := s.Models
-	if id == "" && !images && s.AgentDefaultModel != "" {
-		id = s.AgentDefaultModel
-		customerChoice = false
+	if customer {
+		// Customers use the assigned model or the text/image defaults in the configured pool.
+		id = ""
 	}
 	if catalog == nil {
 		catalog = provider.NewCatalog(s.Provider)
 	}
 	var selected string
 	var err error
-	if customerChoice {
+	if id == "" && !images && s.AgentDefaultModel != "" && (!customer || len(s.CustomerModelIDs) == 0) {
+		selected, err = catalog.Select(ctx, s.AgentDefaultModel, false)
+	} else if customer {
 		selected, err = catalog.SelectForCustomer(ctx, s.CustomerModelIDs, id, images)
 	} else {
 		selected, err = catalog.Select(ctx, id, images)

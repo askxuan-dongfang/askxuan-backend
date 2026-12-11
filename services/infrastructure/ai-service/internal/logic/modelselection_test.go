@@ -37,15 +37,16 @@ func TestChatModelCustomerPoolAndPinnedSelection(t *testing.T) {
 		images, pinnedRetry        bool
 	}{
 		{name: "explicit customer choice", chosen: "deepseek-v4-pro", ids: []string{"deepseek-v4-pro"}, want: "deepseek-v4-pro"},
-		{name: "unassigned subscription model", chosen: "go-text"},
+		{name: "auto without a pool ignores a subscription preference", chosen: "go-text", want: "deepseek-flash"},
 		{name: "explicitly opened subscription model", chosen: "go-text", ids: []string{"go-text"}, want: "go-text"},
-		{name: "explicit hidden model", chosen: "deepseek-flash", ids: []string{"deepseek-v4-pro"}},
+		{name: "old client preference is ignored for an assigned model", chosen: "deepseek-flash", ids: []string{"deepseek-v4-pro"}, want: "deepseek-v4-pro"},
+		{name: "auto text uses the configured pool before the published default", chosen: "deepseek-v4-pro", pinned: "deepseek-v4-pro", ids: []string{"deepseek-flash", "second-vision"}, want: "deepseek-flash"},
 		{name: "omitted customer choice", ids: []string{"deepseek-v4-pro"}, want: "deepseek-v4-pro"},
-		{name: "customer image default", images: true, ids: []string{"deepseek-flash", "second-vision"}, want: "second-vision"},
+		{name: "auto uses the image default even with a legacy text preference", chosen: "deepseek-v4-pro", images: true, ids: []string{"deepseek-flash", "second-vision"}, want: "second-vision"},
 		{name: "open alternate image model", images: true, ids: []string{"deepseek-flash"}, want: "deepseek-flash"},
 		{name: "images in completed history", session: 1, chosen: "deepseek-v4-pro", ids: []string{"deepseek-v4-pro"}},
 		{name: "pinned image retry", session: 1, chosen: "deepseek-flash", pinnedRetry: true, want: "deepseek-flash"},
-		{name: "pinned internal default", pinned: "deepseek-flash", ids: []string{"deepseek-v4-pro"}, want: "deepseek-flash"},
+		{name: "assigned model takes priority over the published default", pinned: "deepseek-flash", ids: []string{"deepseek-v4-pro"}, want: "deepseek-v4-pro"},
 		{name: "published subscription model", pinned: "go-text", want: "go-text"},
 		{name: "all configured models unavailable", ids: []string{"unknown"}},
 	} {
