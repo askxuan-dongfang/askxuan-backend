@@ -42,7 +42,9 @@ func (l *CustomerProductListLogic) List(req *types.CustomerProductListReq) (*typ
 	if len([]rune(tag)) > 80 || strings.ContainsAny(tag, ",，") {
 		return nil, common.ErrParamInvalid
 	}
-	list, total, err := l.svcCtx.ProductModel.FindList(l.ctx, req.CategoryId, req.Keyword, model.ProductStatusOnShelf, req.Page, req.Size, model.CatalogOptions{Sort: req.Sort, InStock: req.InStock, Tag: tag})
+	list, total, err := l.svcCtx.ProductModel.FindList(l.ctx, req.CategoryId, req.Keyword, model.ProductStatusOnShelf, req.Page, req.Size, model.CatalogOptions{
+		Sort: req.Sort, InStock: req.InStock, Tag: tag, IncludeSubcategories: true,
+	})
 	if err != nil {
 		l.Errorf("查询商品列表失败: %v", err)
 		return nil, common.ErrSystem
@@ -250,25 +252,24 @@ func toTypesImage(img *model.ProductImage) types.ProductImage {
 }
 
 func buildCategoryTree(list []*model.ProductCategory) []types.ProductCategory {
-	nodeMap := make(map[int64]*types.ProductCategory)
-	var roots []types.ProductCategory
+	byParent := make(map[int64][]types.ProductCategory)
 	for _, c := range list {
-		node := types.ProductCategory{
+		byParent[c.ParentId] = append(byParent[c.ParentId], types.ProductCategory{
 			Id:       c.Id,
 			ParentId: c.ParentId,
 			Name:     c.Name,
 			Level:    c.Level,
 			Sort:     c.Sort,
-		}
-		nodeMap[c.Id] = &node
+		})
 	}
-	for _, c := range list {
-		node := nodeMap[c.Id]
-		if c.ParentId == 0 {
-			roots = append(roots, *node)
-		} else if parent, ok := nodeMap[c.ParentId]; ok {
-			parent.Children = append(parent.Children, *node)
+	var attachChildren func([]types.ProductCategory)
+	attachChildren = func(nodes []types.ProductCategory) {
+		for i := range nodes {
+			nodes[i].Children = byParent[nodes[i].Id]
+			attachChildren(nodes[i].Children)
 		}
 	}
+	roots := byParent[0]
+	attachChildren(roots)
 	return roots
 }

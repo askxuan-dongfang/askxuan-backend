@@ -65,3 +65,22 @@ func TestCatalogDefaultAndInvalidPagingRemainCompatible(t *testing.T) {
 		t.Fatalf("unexpected default query: %v %#v %v", conn.queries, conn.args, err)
 	}
 }
+
+func TestCatalogCategoryScopeIsSharedByCountAndPage(t *testing.T) {
+	conn := &catalogConn{}
+	_, _, err := NewProductModel(conn).FindList(context.Background(), 7, "", ProductStatusOnShelf, 2, 5, CatalogOptions{IncludeSubcategories: true})
+	if err != nil || len(conn.queries) != 2 {
+		t.Fatalf("unexpected catalog queries: %v %v", conn.queries, err)
+	}
+	for _, query := range conn.queries {
+		if !strings.Contains(query, "SELECT id FROM product_category WHERE id = ?") ||
+			!strings.Contains(query, "ON child.parent_id = parent.id") ||
+			!strings.Contains(query, "category_id IN (") {
+			t.Fatalf("missing category or descendants: %s", query)
+		}
+	}
+	if !reflect.DeepEqual(conn.args[0], []any{int64(7), ProductStatusOnShelf}) ||
+		!reflect.DeepEqual(conn.args[1], []any{int64(7), ProductStatusOnShelf, 5, 5}) {
+		t.Fatalf("wrong category or pagination: %v", conn.args)
+	}
+}
