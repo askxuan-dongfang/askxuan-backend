@@ -45,21 +45,17 @@ func TestHarnessDebugSharesRuntimeAndClarificationGate(t *testing.T) {
 				var req struct {
 					MaxTokens int               `json:"max_tokens"`
 					Tools     []json.RawMessage `json:"tools"`
+					Messages  json.RawMessage   `json:"messages"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					t.Error(err)
 				}
-				if req.MaxTokens != 1024 || len(req.Tools) == 0 {
-					t.Errorf("draft budget/tools not applied: %+v", req)
+				if req.MaxTokens != 1024 || len(req.Tools) == 0 || !strings.Contains(string(req.Messages), "yearPillar") {
+					t.Errorf("draft budget or actual calculation evidence missing: %+v", req)
 				}
 				calls++
 				delta := map[string]any{"role": "assistant", "content": "根据已核验资料作文化参考。"}
-				reason := "stop"
-				if calls == 1 {
-					delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "c1", "type": "function", "function": map[string]string{"name": "calculate_bazi", "arguments": "{}"}}}}
-					reason = "tool_calls"
-				}
-				event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": reason}}})
+				event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": "stop"}}})
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprintf(w, "data: %s\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n", event)
 			})
@@ -87,18 +83,17 @@ func TestHarnessDebugSharesRuntimeAndClarificationGate(t *testing.T) {
 				}
 				return fn()
 			}}, true)
-			if err != nil || stages == 0 || d.ModelAttempts == 0 || d.PromptTokens == nil || *d.PromptTokens < 10 {
-				t.Fatalf("missing runtime result/usage: %+v %v", d, err)
+			if err != nil || stages == 0 {
+				t.Fatalf("missing runtime result: %+v %v", d, err)
 			}
 			if missing {
-				if d.Clarification == "" || d.ClarificationSkillCode != "bazi" || len(d.ClarificationFields) == 0 || !strings.Contains(d.Result, "重新试运行") || d.InterruptID != "" || mcp.calls != 0 || d.skillToolUsed {
+				if d.Clarification == "" || d.ClarificationSkillCode != "bazi" || len(d.ClarificationFields) == 0 || !strings.Contains(d.Result, "重新试运行") || d.InterruptID != "" || calls != 0 || mcp.calls != 0 || d.skillToolUsed {
 					t.Fatalf("missing input was not safely surfaced: %+v", d)
 				}
-				calls = 0
 				if err = manager.liveEvaluation(context.Background(), task, &DebugRun{Model: "fixture", SkillCode: "bazi"}); err == nil {
 					t.Fatal("evaluation accepted unresolved clarification")
 				}
-			} else if d.Result == "" || traces != 1 || mcp.calls != 1 || d.ModelAttempts != 2 || !d.skillToolUsed {
+			} else if d.Result == "" || traces != 1 || mcp.calls != 1 || d.ModelAttempts != 1 || d.PromptTokens == nil || *d.PromptTokens < 10 || !d.skillToolUsed {
 				t.Fatalf("not a real model/tool loop: %+v traces=%d calls=%d", d, traces, mcp.calls)
 			}
 		})

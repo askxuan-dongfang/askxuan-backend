@@ -122,13 +122,14 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 	if e != nil {
 		return e
 	}
-	// A user-selected calculation entry always opens its form on the first turn.
-	// Later conversation remains model-directed, including changing goals.
-	in.RequestedSkill = session.SkillCode
-	for _, message := range messages {
-		if message.Id < pending.Id && message.Role == model.RoleAssistant && message.Status == model.MessageStatusCompleted {
-			in.RequestedSkill = ""
-			break
+	// A selected calculation stays required while its first answer awaits facts.
+	if session.SelectionMode == "explicit" && report == nil {
+		in.RequestedSkill = session.SkillCode
+		for _, message := range messages {
+			if message.Id < pending.Id && message.Role == model.RoleAssistant && message.Status == model.MessageStatusCompleted && message.FinishReason != "agent_awaiting_input" {
+				in.RequestedSkill = ""
+				break
+			}
 		}
 	}
 	// Frozen published skill prompts remain authoritative for this request snapshot.
