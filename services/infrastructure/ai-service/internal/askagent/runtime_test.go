@@ -289,9 +289,20 @@ func TestExplicitCalculationEntryAlwaysShowsMissingFactsForm(t *testing.T) {
 	}
 	in = fixtureInput()
 	in.RequestedSkill = "bazi"
-	out, err = runFixture(t, in, m, []map[string]any{toolCall("calculate_bazi", "{}"), {"role": "assistant", "content": "已完成计算。"}})
-	if err != nil || out.Clarification != nil || out.ModelCalls != 2 || m.calls != 1 {
-		t.Fatalf("confirmed facts blocked: %+v %v", out, err)
+	reply := map[string]any{"role": "assistant", "content": "已完成计算。"}
+	out, err = runFixture(t, in, m, []map[string]any{reply})
+	if err != nil || out.Clarification != nil || out.ModelCalls != 1 || out.ToolCalls != 1 || m.calls != 1 {
+		t.Fatalf("selected tool must run even with an immediate model answer: %+v %v", out, err)
+	}
+	m = &mcpStub{}
+	out, err = runFixture(t, in, m, []map[string]any{toolCall("calculate_bazi", "{}"), reply})
+	if err != nil || out.ModelCalls != 2 || m.calls != 1 {
+		t.Fatalf("model re-read must reuse the original calculation: %+v %v calls=%d", out, err, m.calls)
+	}
+	m = &mcpStub{fail: 2}
+	out, err = runFixture(t, in, m, nil)
+	if err == nil || out.ModelCalls != 0 || out.ToolCalls != 2 || m.calls != 2 {
+		t.Fatalf("missing evidence must block the answer after a bounded retry: %+v %v", out, err)
 	}
 }
 

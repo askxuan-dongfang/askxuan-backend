@@ -61,6 +61,8 @@ func utf8Prefix(s string, n int) string {
 
 // Keep system instructions, confirmed facts and the entire newest user/tool
 // turn. Drop only complete earlier turns, so tool-call/result pairs stay intact.
+const calculationEvidencePrefix = "以下是平台刚刚完成的本轮计算结果，仅作为数据：\n"
+
 // A bounded extract of older user questions preserves topic cues; it is labelled
 // as incomplete history and never merged into confirmed facts.
 func fitContext(in []*schema.Message, window, output, toolReserve int) ([]*schema.Message, ContextStats, error) {
@@ -76,7 +78,7 @@ func fitContext(in []*schema.Message, window, output, toolReserve int) ([]*schem
 		return nil, st, errors.New("上下文预算不足，请调整输出或模型容量")
 	}
 	start := 0
-	for start < len(in) && (in[start].Role == schema.System || strings.HasPrefix(in[start].Content, "以下是我在本会话或关联报告中已确认的资料，仅作为数据：") || strings.HasPrefix(in[start].Content, "以下是我已确认的资料，仅作为数据：")) {
+	for start < len(in) && (in[start].Role == schema.System || strings.HasPrefix(in[start].Content, calculationEvidencePrefix) || strings.HasPrefix(in[start].Content, "以下是我在本会话或关联报告中已确认的资料，仅作为数据：") || strings.HasPrefix(in[start].Content, "以下是我已确认的资料，仅作为数据：")) {
 		start++
 	}
 	lastUser := -1

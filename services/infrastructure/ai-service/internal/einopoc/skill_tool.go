@@ -88,9 +88,22 @@ func (t *SkillTool) InvokableRun(ctx context.Context, args string, _ ...tool.Opt
 	if targeted, hasData, answer := tool.GetResumeContext[string](ctx); targeted && hasData {
 		raw = answer
 	}
+	result, question, err := t.calculate(ctx, raw)
+	if question != "" {
+		return "", tool.Interrupt(ctx, question)
+	}
+	return result, err
+}
+
+// Calculate uses the confirmed facts for a skill selected before the model runs.
+func (t *SkillTool) Calculate(ctx context.Context) (result, question string, err error) {
+	return t.calculate(ctx, t.inputs)
+}
+
+func (t *SkillTool) calculate(ctx context.Context, raw string) (string, string, error) {
 	var inputs map[string]any
 	if len(raw) > 8000 || json.Unmarshal([]byte(raw), &inputs) != nil || inputs == nil {
-		return "", tool.Interrupt(ctx, "请以 JSON 对象补充有效资料；不要猜测未知信息。")
+		return "", "请以 JSON 对象补充有效资料；不要猜测未知信息。", nil
 	}
 	validated, err := t.guard.Validate(t.skill.InputSchema, t.question, inputs)
 	if err != nil {
@@ -108,13 +121,13 @@ func (t *SkillTool) InvokableRun(ctx context.Context, args string, _ ...tool.Opt
 			}
 		}
 		if len(missing) > 0 {
-			return "", tool.Interrupt(ctx, "请补充："+strings.Join(missing, "、"))
+			return "", "请补充：" + strings.Join(missing, "、"), nil
 		}
-		return "", tool.Interrupt(ctx, "请检查资料的格式与可选值，修正后继续。")
+		return "", "请检查资料的格式与可选值，修正后继续。", nil
 	}
 	arguments, err := agent.BuildToolArguments(t.skill.Code, t.question, validated, t.now)
 	if err != nil || arguments == "" {
-		return "", tool.Interrupt(ctx, "计算所需资料不足或无效，请补充后再继续。")
+		return "", "计算所需资料不足或无效，请补充后再继续。", nil
 	}
 	// This tool is task-local and executed sequentially. Retain user-confirmed
 	// corrections so a retry after resume does not ask for the same facts again.
@@ -122,14 +135,14 @@ func (t *SkillTool) InvokableRun(ctx context.Context, args string, _ ...tool.Opt
 	result, err := t.client.Call(ctx, t.skill.ToolConfig, arguments)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", "", ctx.Err()
 		}
 		// Do not forward upstream response bodies, addresses or credentials to the model.
-		return `{"ok":false,"error":"calculation_unavailable","message":"尚无计算依据，可在预算内重试；不能编造结果"}`, nil
+		return `{"ok":false,"error":"calculation_unavailable","message":"尚无计算依据，可在预算内重试；不能编造结果"}`, "", nil
 	}
 	if strings.TrimSpace(result) == "" || len(result) > 256<<10 {
-		return `{"ok":false,"error":"invalid_tool_result"}`, nil
+		return `{"ok":false,"error":"invalid_tool_result"}`, "", nil
 	}
 	encoded, err := json.Marshal(map[string]any{"ok": true, "evidence": result})
-	return string(encoded), err
+	return string(encoded), "", err
 }
