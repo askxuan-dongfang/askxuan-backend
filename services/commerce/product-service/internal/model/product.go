@@ -97,11 +97,11 @@ func (m *defaultProductModel) FindOne(ctx context.Context, id int64) (*Product, 
 }
 
 func (m *defaultProductModel) FindList(ctx context.Context, categoryId int64, keyword, status string, page, size int, options ...CatalogOptions) ([]*Product, int64, error) {
-	where, args := buildProductWhere(categoryId, keyword, status)
 	option := CatalogOptions{}
 	if len(options) > 0 {
 		option = options[0]
 	}
+	where, args := buildProductWhere(categoryId, keyword, status, option.IncludeSubcategories)
 	order, err := CatalogOrder(option.Sort)
 	if err != nil {
 		return nil, 0, err
@@ -157,11 +157,23 @@ func (m *defaultProductModel) Delete(ctx context.Context, id int64) error {
 	return err
 }
 
-func buildProductWhere(categoryId int64, keyword, status string) (string, []interface{}) {
+func buildProductWhere(categoryId int64, keyword, status string, includeSubcategories bool) (string, []interface{}) {
 	where := "1=1"
 	var args []interface{}
 	if categoryId > 0 {
-		where += " AND category_id = ?"
+		if includeSubcategories {
+			where += ` AND category_id IN (
+				WITH RECURSIVE category_scope (id) AS (
+					SELECT id FROM product_category WHERE id = ?
+					UNION
+					SELECT child.id FROM product_category AS child
+					JOIN category_scope AS parent ON child.parent_id = parent.id
+				)
+				SELECT id FROM category_scope
+			)`
+		} else {
+			where += " AND category_id = ?"
+		}
 		args = append(args, categoryId)
 	}
 	if keyword != "" {
@@ -177,9 +189,10 @@ func buildProductWhere(categoryId int64, keyword, status string) (string, []inte
 
 // CatalogOptions are applied before pagination so filtering and totals agree.
 type CatalogOptions struct {
-	Sort    string
-	InStock bool
-	Tag     string
+	Sort                 string
+	InStock              bool
+	Tag                  string
+	IncludeSubcategories bool
 }
 
 func CatalogOrder(sort string) (string, error) {

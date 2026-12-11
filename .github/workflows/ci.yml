@@ -180,6 +180,12 @@ jobs:
         working-directory: services/content/temple-service
         env:
           ASKXUAN_DIRECTORY_TEST_DSN: 'root@tcp(127.0.0.1:13319)/askxuan_temple?charset=utf8mb4'
+      - name: Verify storefront category search on MySQL
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -e 'CREATE DATABASE askxuan_category_test'
+          go test ./services/commerce/product-service/internal/logic -run '^TestCustomerCatalogCategoryScopeMySQL$' -count=1 -v
+        env:
+          ASKXUAN_CATEGORY_TEST_DSN: 'root@tcp(127.0.0.1:13319)/askxuan_category_test?charset=utf8mb4'
   diy-publication-mysql:
     runs-on: ubuntu-latest
     timeout-minutes: 20
