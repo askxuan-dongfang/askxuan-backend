@@ -489,7 +489,7 @@ func (l *MessageTraceLogic) Trace(req *types.MessageTraceReq) (*types.MessageTra
 		case "completed":
 			summary = call.ResultSummary
 			// Older runs may contain a raw retrieval payload or an incomplete JSON document.
-			if strings.HasPrefix(strings.TrimSpace(summary), "{") || strings.Contains(summary, "\n{") {
+			if call.ToolName == "read_report" || call.ToolName == "recall_memory" || strings.HasPrefix(strings.TrimSpace(summary), "{") || strings.Contains(summary, "\n{") {
 				summary = toolSummary(call.ToolName, summary)
 			}
 		case "failed":
