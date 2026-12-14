@@ -100,6 +100,16 @@ func creatorReview(s *svc.ServiceContext) http.HandlerFunc {
 func creatorWallet(s *svc.ServiceContext, admin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user := fmt.Sprint(middleware.UserIDFromCtx(r.Context()))
+		if !admin && r.URL.Query().Has("designId") {
+			id, err := strconv.ParseInt(r.URL.Query().Get("designId"), 10, 64)
+			if err != nil || id < 1 {
+				common.JsonError(w, common.ErrParam)
+				return
+			}
+			rows, err := model.DesignRewards(r.Context(), s.DB, user, id)
+			rewardReply(w, map[string]any{"designId": id, "groups": rows}, err)
+			return
+		}
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		if page < 1 {
 			page = 1

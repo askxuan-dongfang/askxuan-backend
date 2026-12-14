@@ -15,7 +15,7 @@ func TestValidateIntentCodes(t *testing.T) {
 }
 
 func TestResourceUnionUsesQualifiedTempleCatalog(t *testing.T) {
-	query, args := resourceUnion("peace")
+	query, args := resourceUnion("peace", false)
 	for _, table := range []string{
 		"askxuan_temple.temple_service",
 		"askxuan_temple.temple",
@@ -32,5 +32,13 @@ func TestResourceUnionUsesQualifiedTempleCatalog(t *testing.T) {
 	}
 	if len(args) != 2 || args[0] != "peace" || args[1] != "peace" {
 		t.Fatalf("unexpected args: %#v", args)
+	}
+}
+
+func TestBookingCandidatesDoNotPageThroughMasterRows(t *testing.T) {
+	query, args := resourceUnion("peace", true)
+	if len(args) != 1 || args[0] != "peace" || strings.Contains(query, "UNION") || strings.Contains(query, "askxuan_master") ||
+		!strings.Contains(query, "'service' resource_type") || !strings.Contains(query, "（演示）") {
+		t.Fatalf("invalid candidate query %s %v", query, args)
 	}
 }

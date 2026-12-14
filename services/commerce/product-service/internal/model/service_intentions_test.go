@@ -104,7 +104,7 @@ func TestIntentionMySQL(t *testing.T) {
 	ctx := context.Background()
 	count := func(code string, want int64) {
 		t.Helper()
-		rows, total, e := m.FindResources(ctx, code, 1, 100)
+		rows, total, e := m.FindResources(ctx, code, 1, 100, false)
 		if e != nil || total != want || int64(len(rows)) != want {
 			t.Fatalf("%s want=%d total=%d rows=%d err=%v", code, want, total, len(rows), e)
 		}
@@ -117,7 +117,7 @@ func TestIntentionMySQL(t *testing.T) {
 	}
 	t.Run("inherit intersection and total price", func(t *testing.T) {
 		count("peace", 7)
-		rows, _, _ := m.FindResources(ctx, "peace", 1, 100)
+		rows, _, _ := m.FindResources(ctx, "peace", 1, 100, false)
 		for _, r := range rows {
 			if r.SourceId == "temple" && r.ServiceCode == "S001" && r.Price != 239 {
 				t.Fatal("missing temple fee", r.Price)
@@ -183,7 +183,7 @@ func TestIntentionMySQL(t *testing.T) {
 	t.Run("stable pagination never loses services with equal timestamps", func(t *testing.T) {
 		seen := map[string]bool{}
 		for p := 1; p <= 4; p++ {
-			rows, total, e := m.FindResources(ctx, "peace", p, 2)
+			rows, total, e := m.FindResources(ctx, "peace", p, 2, false)
 			if e != nil || total != 7 {
 				t.Fatal(e, total)
 			}
@@ -208,6 +208,32 @@ func TestIntentionMySQL(t *testing.T) {
 			if r.Kind != "rule" && r.Mode != "inherit" {
 				t.Fatal(r)
 			}
+		}
+	})
+	t.Run("booking candidates are independent of mixed directory order", func(t *testing.T) {
+		exec("UPDATE askxuan_temple.temple_service SET update_time='2020-01-01 00:00:00'")
+		for i := 1; i <= 31; i++ {
+			code := fmt.Sprintf("W%03d", i)
+			exec("INSERT INTO askxuan_master.master VALUES(?,?,'','演示','演示','','已认证','on_shelf','normal','platform')", code, code)
+			exec("INSERT INTO askxuan_master.master_service_tag(master_code,service_code,price,status) VALUES(?,'S001',39,'enabled')", code)
+		}
+		mixed, _, err := m.FindResources(ctx, "peace", 1, 30, false)
+		if err != nil || len(mixed) != 30 {
+			t.Fatal(err, len(mixed))
+		}
+		for _, row := range mixed {
+			if row.ResourceType != "master" {
+				t.Fatal("expected a master-only first page", row)
+			}
+		}
+		rows, total, err := m.FindResources(ctx, "peace", 1, 1, true)
+		if err != nil || total != 2 || len(rows) != 1 || rows[0].ResourceType != "service" || rows[0].TempleCode != "T1" {
+			t.Fatal("missing booking candidates", err, total, rows)
+		}
+		exec("UPDATE askxuan_temple.temple SET name='演示寺（演示）' WHERE code='T1'")
+		defer exec("UPDATE askxuan_temple.temple SET name='演示寺' WHERE code='T1'")
+		if _, total, err = m.FindResources(ctx, "peace", 1, 30, true); err != nil || total != 0 {
+			t.Fatal("sample temple exposed for booking", err, total)
 		}
 	})
 }

@@ -39,6 +39,20 @@ func TestCreatorNetGrowthMySQL(t *testing.T) {
 	}
 	no := fmt.Sprintf("GN%d", time.Now().UnixNano())
 	creator := "artist-" + no
+	assertSummary := func(user string, designID int64, status string, amount int64) {
+		t.Helper()
+		rows, err := DesignRewards(ctx, db, user, designID)
+		check(err)
+		if status == "" {
+			if len(rows) != 0 {
+				t.Fatalf("unexpected orders for %s/%d: %+v", user, designID, rows)
+			}
+			return
+		}
+		if len(rows) != 1 || rows[0] != (DesignRewardGroup{Status: status, Kind: "cash", Orders: 1, AmountCents: amount}) {
+			t.Fatalf("unexpected %s summary: %+v", status, rows)
+		}
+	}
 	exec("INSERT INTO diy_order(order_no,user_id,material_fee,total_fee,status,payment_status,update_time) VALUES(?,'buyer',100,100,'completed','success',DATE_SUB(NOW(),INTERVAL 8 DAY))", no)
 	var orderID int64
 	check(db.QueryRowCtx(ctx, &orderID, "SELECT id FROM diy_order WHERE order_no=?", no))
@@ -46,7 +60,11 @@ func TestCreatorNetGrowthMySQL(t *testing.T) {
 	check(db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 		return SnapshotReward(ctx, tx, &DiyOrder{Id: orderID, OrderNo: no, DesignId: 9, UserId: "buyer", CreatorId: creator, MaterialFee: 100, DesignSnapshot: `{"rewardPublicationId":1,"rewardDesignId":9}`})
 	}))
+	assertSummary(creator, 9, "", 0)
 	exec("INSERT INTO askxuan_payment.payment(payment_no,user_id,order_type,order_no,amount,channel,status) VALUES(?,'buyer','diy_order',?,92,'balance','success')", no, no)
+	assertSummary(creator, 9, "pending", 500)
+	assertSummary(creator, 10, "", 0)
+	assertSummary("another-"+creator, 9, "", 0)
 	exec("INSERT INTO askxuan_payment.growth_quote(quote_id,user_id,order_type,order_no,root_checkout_id,rule_version,level,status,selected_kind,gross_cents,discount_cents,payable_cents,growth_base_cents,goods_net_cents,business_month,snapshot_json,expires_at,created_at) VALUES(?,'buyer','diy_order',?,?,'growth-v1',5,'paid','level',10000,800,9200,9200,9200,'2026-10','{}',0,1)", no, no, no)
 	var rewardID int64
 	check(db.QueryRowCtx(ctx, &rewardID, "SELECT id FROM creator_reward WHERE order_id=?", orderID))
@@ -68,11 +86,14 @@ func TestCreatorNetGrowthMySQL(t *testing.T) {
 	if available != 460 {
 		t.Fatalf("duplicate award: %d", available)
 	}
+	assertSummary(creator, 9, "settled", 460)
 	exec("INSERT INTO askxuan_payment.refund(refund_no,payment_id,amount,status) SELECT ?,id,92,'success' FROM askxuan_payment.payment WHERE payment_no=?", no, no)
+	assertSummary(creator, 9, "", 0)
 	check(processReward(ctx, db, rewardID))
 	check(processReward(ctx, db, rewardID))
 	check(db.QueryRowCtx(ctx, &available, "SELECT available_cents FROM creator_cash_account WHERE user_id=?", creator))
 	if available != 0 {
 		t.Fatalf("refund reversal: %d", available)
 	}
+	assertSummary(creator, 9, "cancelled", 460)
 }
