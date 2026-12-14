@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/askxuan/common"
+	"github.com/askxuan/media-service/internal/logic"
 	"github.com/askxuan/media-service/internal/model"
 	"github.com/askxuan/media-service/internal/provider"
 	"github.com/askxuan/media-service/internal/svc"
@@ -189,5 +191,77 @@ func TestPrivateUploadAndSharedPublication(t *testing.T) {
 	shared := read(w)
 	if !strings.Contains(shared.PlaybackUrl, "/shared/") || !bytes.Equal(req("GET", shared.PlaybackUrl, "", "", nil).Body.Bytes(), photo) {
 		t.Fatal("publisher cannot share validated media")
+	}
+}
+
+type checkedReader struct {
+	io.ReadSeekCloser
+	closed bool
+}
+
+func (r *checkedReader) Close() error {
+	r.closed = true
+	return r.ReadSeekCloser.Close()
+}
+
+type uploadStore struct {
+	objectStore
+	reader *checkedReader
+}
+
+func (s *uploadStore) Open(ctx context.Context, key, etag string) (io.ReadSeekCloser, error) {
+	obj, err := s.objectStore.Open(ctx, key, etag)
+	if err != nil {
+		return nil, err
+	}
+	s.reader = &checkedReader{ReadSeekCloser: obj}
+	return s.reader, nil
+}
+
+func (s *uploadStore) Remove(ctx context.Context, key string) error {
+	// MinIO cannot take the delete lock while a partially read GET is open.
+	if !s.reader.closed {
+		return errors.New("upload is still being read")
+	}
+	return s.objectStore.Remove(ctx, key)
+}
+
+func TestCompleteReleasesInspectionReaderBeforeDeletingStagingObject(t *testing.T) {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 20, 20))); err != nil {
+		t.Fatal(err)
+	}
+	picture.Write(make([]byte, 580032-picture.Len()))
+	for _, valid := range []bool{true, false} {
+		const key = "incoming/private/test"
+		body := append([]byte(nil), picture.Bytes()...)
+		if !valid {
+			body[0] = 0
+		}
+		store := &uploadStore{objectStore: objectStore{key: {data: body, mime: "image/png", etag: "v1"}}}
+		db := &mediaRows{rows: map[int64]model.Media{1: {Id: 1, Status: "uploading", OwnerId: "7", ObjectName: key, FileSize: int64(len(body)), MediaType: "image", ContentType: "image/png"}}}
+		s := &svc.ServiceContext{MediaModel: db, MediaProvider: store}
+		req := &types.UploadCompleteReq{Id: 1, UserId: "7"}
+		asset, err := logic.CompleteUpload(context.Background(), s, req, "user")
+		if store.reader == nil || !store.reader.closed {
+			t.Fatal("inspection reader leaked")
+		}
+		_, staged := store.objectStore[key]
+		if !valid {
+			if err == nil || !staged || db.rows[1].Status != "uploading" {
+				t.Fatal("invalid image was promoted")
+			}
+			continue
+		}
+		if err != nil || asset == nil || asset.Status != "ready" || staged {
+			t.Fatalf("status=%s staging retained=%t error=%v", db.rows[1].Status, staged, err)
+		}
+		if !bytes.Equal(store.objectStore["private/1/v1"].data, body) {
+			t.Fatal("sealed bytes changed")
+		}
+		again, err := logic.CompleteUpload(context.Background(), s, req, "user")
+		if err != nil || again.Id != asset.Id || len(store.objectStore) != 1 {
+			t.Fatal("duplicate confirmation not idempotent")
+		}
 	}
 }

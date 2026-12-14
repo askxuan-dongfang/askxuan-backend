@@ -84,6 +84,37 @@ func present(s *svc.ServiceContext, m *model.Media) *types.Media {
 	return &v
 }
 
+// Release the partial GET before sealing and removing the staging object.
+// Otherwise MinIO can wait for this reader until the request deadline.
+func inspectUpload(obj io.ReadCloser, size int64, mediaType, contentType string) error {
+	var header [512]byte
+	defer obj.Close()
+	n, err := io.ReadFull(obj, header[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return common.ErrParam
+	}
+	content := http.DetectContentType(header[:n])
+	// ISO base media containers share a signature. Use the registered major brand.
+	if n >= 12 && string(header[4:8]) == "ftyp" {
+		switch string(header[8:12]) {
+		case "M4A ", "M4B ":
+			content = "audio/mp4"
+		case "qt  ":
+			content = "video/quicktime"
+		}
+	}
+	if content != contentType || !supportedMedia(mediaType, content) {
+		return common.ErrParam
+	}
+	if mediaType == "image" {
+		cfg, _, e := image.DecodeConfig(io.MultiReader(bytes.NewReader(header[:n]), io.LimitReader(obj, size-int64(n))))
+		if e != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width) > 40_000_000/int64(cfg.Height) {
+			return common.ErrParam
+		}
+	}
+	return nil
+}
+
 func CompleteUpload(ctx context.Context, s *svc.ServiceContext, req *types.UploadCompleteReq, kind string) (*types.Media, error) {
 	m, err := s.MediaModel.FindOne(ctx, req.Id)
 	if err != nil {
@@ -102,37 +133,15 @@ func CompleteUpload(ctx context.Context, s *svc.ServiceContext, req *types.Uploa
 	if err != nil {
 		return nil, common.NewBizError(40920, "上传对象尚未完成")
 	}
-	if info.Size <= 0 || info.Size != m.FileSize || info.Size > uploadLimit(m.MediaType) || info.ETag == "" {
+	if info.Size <= 0 || info.Size != m.FileSize || info.Size > uploadLimit(m.MediaType) || info.ETag == "" || info.ContentType != m.ContentType {
 		return nil, common.ErrParam
 	}
 	obj, err := s.MediaProvider.Open(ctx, m.ObjectName, info.ETag)
 	if err != nil {
 		return nil, common.ErrSystem
 	}
-	var header [512]byte
-	defer obj.Close()
-	n, err := io.ReadFull(obj, header[:])
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, common.ErrParam
-	}
-	content := http.DetectContentType(header[:n])
-	// ISO base media containers share a signature. Use the registered major brand.
-	if n >= 12 && string(header[4:8]) == "ftyp" {
-		switch string(header[8:12]) {
-		case "M4A ", "M4B ":
-			content = "audio/mp4"
-		case "qt  ":
-			content = "video/quicktime"
-		}
-	}
-	if info.ContentType != m.ContentType || content != m.ContentType || !supportedMedia(m.MediaType, content) {
-		return nil, common.ErrParam
-	}
-	if m.MediaType == "image" {
-		cfg, _, e := image.DecodeConfig(io.MultiReader(bytes.NewReader(header[:n]), io.LimitReader(obj, info.Size-int64(n))))
-		if e != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width) > 40_000_000/int64(cfg.Height) {
-			return nil, common.ErrParam
-		}
+	if err := inspectUpload(obj, info.Size, m.MediaType, m.ContentType); err != nil {
+		return nil, err
 	}
 	coverURL := ""
 	if req.CoverMediaId > 0 {
@@ -155,7 +164,7 @@ func CompleteUpload(ctx context.Context, s *svc.ServiceContext, req *types.Uploa
 	if kind == "admin" {
 		playback = medialink.SharedURL(s.Config.Auth.AccessSecret, m.Id, final)
 	}
-	updated, err := s.MediaModel.Complete(ctx, m.Id, req.UserId, final, playback, coverURL, req.CoverMediaId, info.Size, content)
+	updated, err := s.MediaModel.Complete(ctx, m.Id, req.UserId, final, playback, coverURL, req.CoverMediaId, info.Size, m.ContentType)
 	if errors.Is(err, sqlx.ErrNotFound) {
 		updated, err = s.MediaModel.FindOne(ctx, m.Id)
 		if err == nil && updated.Status != "ready" {
