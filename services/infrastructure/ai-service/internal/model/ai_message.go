@@ -25,6 +25,7 @@ type AIMessage struct {
 	InputJSON        string `db:"input_json"`
 	AttachmentsJSON  string `db:"attachments_json"`
 	RunId            int64  `db:"run_id"`
+	ToolTraceCount   int    `db:"tool_trace_count"`
 	Tokens           int    `db:"tokens"`
 	PromptTokens     int    `db:"prompt_tokens"`
 	CompletionTokens int    `db:"completion_tokens"`

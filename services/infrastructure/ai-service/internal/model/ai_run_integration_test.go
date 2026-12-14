@@ -77,6 +77,23 @@ func TestRepeatedToolCallsIntegration(t *testing.T) {
 			if err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ai_tool_call WHERE run_id=1 AND status='completed'").Scan(&count); err != nil || count != 2 {
 				t.Fatalf("history lost: %d %v", count, err)
 			}
+			_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS ai_message")
+			t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS ai_message") })
+			msgStart := strings.Index(string(source), "CREATE TABLE IF NOT EXISTS `ai_message`")
+			if msgStart < 0 {
+				t.Fatal("missing message schema")
+			}
+			if _, err = db.ExecContext(ctx, strings.SplitN(string(source)[msgStart:], ";", 2)[0]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.ExecContext(ctx, `INSERT INTO ai_message(session_id, role, content, run_id) VALUES(1,'user','a',0),(1,'assistant','b',1),(1,'assistant','c',2)`); err != nil {
+				t.Fatal(err)
+			}
+			messages, _, err := NewConversationModel(sqlx.NewSqlConnFromDB(db)).ListMessages(ctx, 1, 1, 10)
+			if err != nil || len(messages) != 3 || messages[0].ToolTraceCount != 0 || messages[1].ToolTraceCount != 2 || messages[2].ToolTraceCount != 0 {
+				t.Fatalf("incorrect per-run call counts: %v %v", messages, err)
+			}
+
 		})
 	}
 }

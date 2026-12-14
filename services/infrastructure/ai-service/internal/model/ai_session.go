@@ -48,6 +48,11 @@ func NewConversationModel(conn sqlx.SqlConn) ConversationModel { return &convers
 
 const sessionRows = "id,session_no,user_id,skill_code,selection_mode,skill_version,title,status,create_time,update_time"
 const messageRows = "id,session_id,role,content,COALESCE(CAST(input_json AS CHAR),'{}') input_json,COALESCE(CAST(attachments_json AS CHAR),'[]') attachments_json,run_id,tokens,prompt_tokens,completion_tokens,provider,model,cost_micros,finish_reason,status,stage,error_message,retry_count,create_time"
+
+// Count recorded calls only. Clarifications and cached results may increment the
+// model's tool counter without executing a tool. Details stay off the history response.
+const messageTraceCount = ",IF(ai_message.run_id>0,(SELECT COUNT(*) FROM ai_tool_call tc WHERE tc.run_id=ai_message.run_id),0) AS tool_trace_count"
+
 const joinedMessageRows = "m.id,m.session_id,m.role,m.content,COALESCE(CAST(m.input_json AS CHAR),'{}') input_json,COALESCE(CAST(m.attachments_json AS CHAR),'[]') attachments_json,m.run_id,m.tokens,m.prompt_tokens,m.completion_tokens,m.provider,m.model,m.cost_micros,m.finish_reason,m.status,m.stage,m.error_message,m.retry_count,m.create_time"
 
 func (m *conversationModel) CreateSession(ctx context.Context, userId, skillCode, selectionMode, skillVersion, question, inputJSON, attachmentsJSON, selectedModel string) (session *AISession, pendingId int64, err error) {
@@ -129,17 +134,17 @@ func (m *conversationModel) ListMessages(ctx context.Context, sessionId int64, p
 		return []*AIMessage{}, 0, nil
 	}
 	var list []*AIMessage
-	err := m.conn.QueryRowsCtx(ctx, &list, "SELECT "+messageRows+" FROM ai_message WHERE session_id=? ORDER BY id ASC LIMIT ?,?", sessionId, (page-1)*size, size)
+	err := m.conn.QueryRowsCtx(ctx, &list, "SELECT "+messageRows+messageTraceCount+" FROM ai_message WHERE session_id=? ORDER BY id ASC LIMIT ?,?", sessionId, (page-1)*size, size)
 	return list, total, err
 }
 func (m *conversationModel) ListAllMessages(ctx context.Context, sessionId int64) ([]*AIMessage, error) {
 	var list []*AIMessage
-	err := m.conn.QueryRowsCtx(ctx, &list, "SELECT "+messageRows+" FROM ai_message WHERE session_id=? ORDER BY id ASC", sessionId)
+	err := m.conn.QueryRowsCtx(ctx, &list, "SELECT "+messageRows+",0 AS tool_trace_count FROM ai_message WHERE session_id=? ORDER BY id ASC", sessionId)
 	return list, err
 }
 func (m *conversationModel) FindMessageForUser(ctx context.Context, sessionId, messageId int64, userId string) (*AIMessage, error) {
 	var message AIMessage
-	err := m.conn.QueryRowCtx(ctx, &message, "SELECT "+joinedMessageRows+" FROM ai_message m JOIN ai_session s ON s.id=m.session_id WHERE m.id=? AND m.session_id=? AND s.user_id=? AND s.status='active'", messageId, sessionId, userId)
+	err := m.conn.QueryRowCtx(ctx, &message, "SELECT "+joinedMessageRows+",0 AS tool_trace_count FROM ai_message m JOIN ai_session s ON s.id=m.session_id WHERE m.id=? AND m.session_id=? AND s.user_id=? AND s.status='active'", messageId, sessionId, userId)
 	return &message, err
 }
 func (m *conversationModel) CreateTurn(ctx context.Context, sessionId int64, userId, content, inputJSON, attachmentsJSON, selectedModel string) (pendingId int64, err error) {

@@ -334,7 +334,7 @@ func processMessage(ctx context.Context, svcCtx *svc.ServiceContext, sessionId, 
 			_ = svcCtx.RunModel.FailTool(context.Background(), toolCallID, err.Error(), int(time.Since(toolStartedAt).Milliseconds()))
 			return err
 		}
-		if err := svcCtx.RunModel.CompleteTool(ctx, toolCallID, toolResult, int(time.Since(toolStartedAt).Milliseconds())); err != nil {
+		if err := svcCtx.RunModel.CompleteTool(ctx, toolCallID, toolSummary(toolConfig.Tool, toolResult), int(time.Since(toolStartedAt).Milliseconds())); err != nil {
 			return err
 		}
 		if toolResult != "" {
@@ -483,9 +483,19 @@ func (l *MessageTraceLogic) Trace(req *types.MessageTraceReq) (*types.MessageTra
 	}
 	resp := &types.MessageTraceResp{RunId: run.Id, RunNo: run.RunNo, SkillCode: run.SkillCode, SkillVersion: run.SkillVersion, SelectionMode: run.SelectionMode, Status: run.Status, Stage: run.Stage, Provider: run.Provider, Model: run.Model, ReasoningTokens: run.ReasoningTokens, Tools: make([]types.AIToolTrace, 0, len(calls))}
 	for _, call := range calls {
-		arguments := map[string]interface{}{}
-		_ = json.Unmarshal([]byte(call.ArgumentsSummary), &arguments)
-		resp.Tools = append(resp.Tools, types.AIToolTrace{Id: call.Id, Server: call.ServerCode, Tool: call.ToolName, Arguments: arguments, ResultSummary: call.ResultSummary, Status: call.Status, LatencyMs: call.LatencyMs, ErrorMessage: call.ErrorMessage})
+		arguments := traceInput(call.ToolName, call.ArgumentsSummary)
+		summary, failure := "", ""
+		switch call.Status {
+		case "completed":
+			summary = call.ResultSummary
+			// Older runs may contain a raw retrieval payload or an incomplete JSON document.
+			if strings.HasPrefix(strings.TrimSpace(summary), "{") || strings.Contains(summary, "\n{") {
+				summary = toolSummary(call.ToolName, summary)
+			}
+		case "failed":
+			failure = "工具暂不可用"
+		}
+		resp.Tools = append(resp.Tools, types.AIToolTrace{Id: call.Id, Server: call.ServerCode, Tool: call.ToolName, Arguments: arguments, ResultSummary: summary, Status: call.Status, LatencyMs: call.LatencyMs, ErrorMessage: failure})
 	}
 	return resp, nil
 }

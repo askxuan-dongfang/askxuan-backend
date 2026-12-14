@@ -404,30 +404,38 @@ func (t *platformTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 	t.calls++
 	t.mu.Unlock()
 
-	var result platformcatalog.Result
+	// Only the resolved category, date and period are safe to keep. Search terms,
+	// location, profile details, identifiers and catalog rows never enter the trace.
+	var answer string
 	call := func() (string, error) {
-		var err error
-		result, err = t.lookup(ctx, q)
+		result, err := t.lookup(ctx, q)
 		if err != nil || (result.Status != platformcatalog.Ready && result.Status != platformcatalog.Degraded) {
 			result = platformcatalog.Result{Status: platformcatalog.Unavailable}
 		}
-		return result.Status, nil
+		var count int
+		answer, count = t.catalogResponse(q.Kind, result)
+		brief, _ := json.Marshal(map[string]any{"status": result.Status, "count": count})
+		return string(brief), nil
 	}
-	// Trace the tool identity and status only. Lookup terms and catalog rows stay out of the tool log.
 	if t.hooks.Call != nil {
-		if _, err := t.hooks.Call(ctx, "local", PlatformToolName, "{}", call); err != nil {
+		criteria, _ := json.Marshal(platformcatalog.Constraints{Kind: q.Kind, Date: q.Date, Period: q.Period})
+		if _, err := t.hooks.Call(ctx, "local", PlatformToolName, string(criteria), call); err != nil {
 			return "", err
 		}
 	} else {
 		_, _ = call()
 	}
+	return answer, nil
+}
 
+// Count only the validated items actually returned to the model for this call.
+func (t *platformTool) catalogResponse(kind string, result platformcatalog.Result) (string, int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	diy := q.Kind == "diy_editor" || q.Kind == "diy_design"
-	t.items = slices.DeleteFunc(t.items, func(old platformcatalog.Candidate) bool { return old.Kind == q.Kind || (diy && old.Kind == "diy") })
+	diy := kind == "diy_editor" || kind == "diy_design"
+	t.items = slices.DeleteFunc(t.items, func(old platformcatalog.Candidate) bool { return old.Kind == kind || (diy && old.Kind == "diy") })
 	if result.Status == platformcatalog.Unavailable {
-		return `{"status":"unavailable","items":[],"message":"平台目录暂不可用，无法确认现有选择。"}`, nil
+		return `{"status":"unavailable","items":[],"message":"平台目录暂不可用，无法确认现有选择。"}`, 0
 	}
 	// The model receives public card summaries; the server keeps the verified activation payload.
 	summaries := make([]map[string]string, 0, 2)
@@ -435,13 +443,13 @@ func (t *platformTool) InvokableRun(ctx context.Context, raw string, _ ...tool.O
 		if len(t.items) == platformCardLimit || len(summaries) == 2 {
 			break
 		}
-		matchesKind := item.Kind == q.Kind || (diy && item.Kind == "diy" && item.ID == "diy")
+		matchesKind := item.Kind == kind || (diy && item.Kind == "diy" && item.ID == "diy")
 		if !matchesKind || item.ID == "" || item.Title == "" || slices.ContainsFunc(t.items, func(old platformcatalog.Candidate) bool { return old.Kind == item.Kind && old.ID == item.ID }) {
 			continue
 		}
 		t.items = append(t.items, item)
 		summaries = append(summaries, map[string]string{"kind": item.Kind, "title": item.Title, "detail": item.Detail})
 	}
-	out, err := json.Marshal(map[string]any{"status": result.Status, "items": summaries})
-	return string(out), err
+	out, _ := json.Marshal(map[string]any{"status": result.Status, "items": summaries})
+	return string(out), len(summaries)
 }
