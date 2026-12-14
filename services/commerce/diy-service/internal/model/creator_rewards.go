@@ -422,3 +422,27 @@ func ReviewCreatorWithdrawal(ctx context.Context, db sqlx.SqlConn, id int64, act
 		return rewardAudit(ctx, tx, operator, "withdraw_"+next, fmt.Sprint(id), note)
 	})
 }
+
+type DesignRewardGroup struct {
+	Status      string `db:"status" json:"status"`
+	Kind        string `db:"kind" json:"kind"`
+	Orders      int64  `db:"orders" json:"orders"`
+	AmountCents int64  `db:"amount_cents" json:"amountCents"`
+}
+
+// Group attributed orders across all revisions, never counts of copies or unpaid checkout snapshots.
+func DesignRewards(ctx context.Context, db sqlx.Session, creator string, designID int64) ([]DesignRewardGroup, error) {
+	rows := []DesignRewardGroup{}
+	err := db.QueryRowsCtx(ctx, &rows, `SELECT r.status,r.kind,COUNT(*) orders,SUM(r.amount_cents) amount_cents
+		FROM creator_reward r JOIN diy_order o ON o.id=r.order_id
+		WHERE r.creator_id=? AND r.design_id=?
+		AND (r.status IN ('cancelled','excluded','review_required') OR
+			(r.status IN ('pending','settled') AND o.status<>'cancelled' AND o.payment_status='success'
+			AND o.user_id<>r.creator_id AND EXISTS (
+				SELECT 1 FROM askxuan_payment.payment p WHERE p.order_no=o.order_no AND p.order_type='diy_order'
+				AND p.user_id=o.user_id AND p.status='success' AND p.channel IN ('wechat','alipay','balance'))
+			AND NOT EXISTS (SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment p ON p.id=f.payment_id
+				WHERE p.order_no=o.order_no AND p.order_type='diy_order' AND f.status='success')))
+		GROUP BY r.status,r.kind ORDER BY r.status,r.kind`, creator, designID)
+	return rows, err
+}

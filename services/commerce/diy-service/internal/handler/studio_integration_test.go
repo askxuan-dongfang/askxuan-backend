@@ -175,6 +175,44 @@ func TestStudioIntegration(t *testing.T) {
 	}
 	call("GET", path, "", nil, true)
 	copy := call("POST", path+"/copy", other, map[string]any{}, true)
+	t.Run("only the author sees design earnings, never a wallet or private buyer data", func(t *testing.T) {
+		summary := fmt.Sprintf("/diy/creator-wallet?designId=%d", id)
+		call("GET", summary, "", nil, false)
+		call("GET", "/diy/creator-wallet?designId=0", owner, nil, false)
+		assertOrders := func(tok string, want int) {
+			t.Helper()
+			data := call("GET", summary, tok, nil, true)
+			groups, ok := data["groups"].([]any)
+			if !ok || len(groups) != want || len(data) != 2 || data["designId"] != float64(id) {
+				t.Fatalf("unexpected design summary: %#v", data)
+			}
+			if want > 0 {
+				row := groups[0].(map[string]any)
+				if len(row) != 4 || row["status"] != "pending" || row["kind"] != "cash" || row["orders"] != float64(1) || row["amountCents"] != float64(140) {
+					t.Fatal("incorrect reward or extraneous fields", row)
+				}
+			}
+		}
+		assertOrders(owner, 0)
+		no := fmt.Sprintf("REWARD%d", time.Now().UnixNano())
+		result, err := db.ExecCtx(ctx, "INSERT INTO diy_order(order_no,user_id,material_fee,total_fee,status,payment_status) VALUES(?,'99002',28,28,'completed','success')", no)
+		if err != nil {
+			t.Fatal(err)
+		}
+		orderID, err := result.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.ExecCtx(ctx, "INSERT INTO creator_reward(order_id,order_no,design_id,creator_id,kind,rate_bps,cap_cents,wait_days,policy_revision,base_cents,amount_cents) VALUES(?,?,?,'99001','cash',500,2000,7,1,2800,140)", orderID, no, id); err != nil {
+			t.Fatal(err)
+		}
+		assertOrders(owner, 0)
+		if _, err = db.ExecCtx(ctx, "INSERT INTO askxuan_payment.payment(payment_no,user_id,order_type,order_no,amount,channel,status) VALUES(?,'99002','diy_order',?,28,'balance','success')", no, no); err != nil {
+			t.Fatal(err)
+		}
+		assertOrders(other, 0)
+		assertOrders(owner, 1)
+	})
 	if copy["userId"] != "99002" || copy["status"] != "private" || int64(copy["sourceDesignId"].(float64)) != id || copy["sourcePublicationId"].(float64) < 1 || copy["publicationEligibility"].(map[string]any)["canPublish"] != false {
 		t.Fatalf("copy ownership: %#v", copy)
 	}

@@ -143,7 +143,7 @@ func (l *CustomerIntentionLogic) List(req *types.CustomerIntentionReq) (*types.C
 		l.Errorf("查询诉求标签失败: %v", err)
 		return nil, common.ErrSystem
 	}
-	resources, total, err := l.svcCtx.IntentionModel.FindResources(l.ctx, req.Code, req.Page, req.Size)
+	resources, total, err := l.svcCtx.IntentionModel.FindResources(l.ctx, req.Code, req.Page, req.Size, req.BookingOnly)
 	if err != nil {
 		l.Errorf("查询诉求聚合失败: %v", err)
 		return nil, common.ErrSystem

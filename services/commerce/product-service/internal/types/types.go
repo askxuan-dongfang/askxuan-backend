@@ -156,9 +156,10 @@ type IntentionResource struct {
 }
 
 type CustomerIntentionReq struct {
-	Code string `form:"code,optional"`
-	Page int    `form:"page,default=1"`
-	Size int    `form:"size,default=20"`
+	BookingOnly bool   `form:"bookingOnly,optional"`
+	Code        string `form:"code,optional"`
+	Page        int    `form:"page,default=1"`
+	Size        int    `form:"size,default=20"`
 }
 
 type CustomerIntentionResp struct {

@@ -41,7 +41,7 @@ type IntentionModel interface {
 	InsertTag(ctx context.Context, tag *IntentTag) error
 	UpdateTag(ctx context.Context, tag *IntentTag) error
 	UpdateTagStatus(ctx context.Context, code, status string) error
-	FindResources(ctx context.Context, code string, page, size int) ([]*IntentionResource, int64, error)
+	FindResources(ctx context.Context, code string, page, size int, bookingOnly bool) ([]*IntentionResource, int64, error)
 }
 
 type intentionModel struct{ conn sqlx.SqlConn }
@@ -98,14 +98,14 @@ func (m *intentionModel) UpdateTagStatus(ctx context.Context, code, status strin
 	return err
 }
 
-func resourceUnion(code string) (string, []interface{}) {
+func resourceUnion(code string, bookingOnly bool) (string, []interface{}) {
 	serviceWhere := "ts.status='on_shelf' AND t.status='正常'"
 	masterWhere := "mst.status='enabled' AND m.auth_status='已认证' AND m.shelf_status='on_shelf' AND m.platform_status='normal' AND (m.manage_by='platform' OR (m.manage_by='temple' AND t.status='正常' AND ts.status='on_shelf'))"
 	var args []interface{}
 	if code != "" {
 		serviceWhere += " AND FIND_IN_SET(?, (" + TempleIntentionTagsSQL("ts") + "))>0"
 		masterWhere += " AND FIND_IN_SET(?, (" + MasterIntentionTagsSQL("mst") + "))>0"
-		args = append(args, code, code)
+		args = append(args, code)
 	} else {
 		serviceWhere += " AND (" + TempleIntentionTagsSQL("ts") + ")<>''"
 		masterWhere += " AND (" + MasterIntentionTagsSQL("mst") + ")<>''"
@@ -120,7 +120,14 @@ SELECT 'service' resource_type, CAST(ts.id AS CHAR) source_id,
 FROM askxuan_temple.temple_service ts
 JOIN askxuan_temple.temple t ON t.code=ts.temple_code
 JOIN askxuan_temple.service_type st ON st.code=ts.service_code
-WHERE %s
+WHERE %s`, serviceWhere)
+	if bookingOnly {
+		return query + " AND t.name NOT LIKE '%（演示）%' AND ts.service_name NOT LIKE '%（演示）%'", args
+	}
+	if code != "" {
+		args = append(args, code)
+	}
+	query += fmt.Sprintf(`
 UNION ALL
 SELECT 'master' resource_type, mst.master_code source_id,
  CONCAT(m.dharma_name,' · ',st.name) title, CONCAT(m.type,' · ',m.sect) subtitle,
@@ -134,12 +141,12 @@ JOIN askxuan_master.master m ON m.code=mst.master_code
 JOIN askxuan_temple.service_type st ON st.code=mst.service_code
 LEFT JOIN askxuan_temple.temple t ON t.code=m.temple_code
 LEFT JOIN askxuan_temple.temple_service ts ON ts.temple_code=m.temple_code AND ts.service_code=mst.service_code
-WHERE %s`, serviceWhere, masterWhere)
+WHERE %s`, masterWhere)
 	return query, args
 }
 
-func (m *intentionModel) FindResources(ctx context.Context, code string, page, size int) ([]*IntentionResource, int64, error) {
-	union, args := resourceUnion(code)
+func (m *intentionModel) FindResources(ctx context.Context, code string, page, size int, bookingOnly bool) ([]*IntentionResource, int64, error) {
+	union, args := resourceUnion(code, bookingOnly)
 	var total int64
 	if err := m.conn.QueryRowCtx(ctx, &total, "SELECT COUNT(1) FROM ("+union+") intention_resources", args...); err != nil {
 		return nil, 0, err
