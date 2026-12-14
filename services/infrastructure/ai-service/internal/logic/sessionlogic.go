@@ -228,7 +228,7 @@ func toTypesMessage(m model.AIMessage) types.AIMessage {
 	_ = json.Unmarshal([]byte(m.AttachmentsJSON), &attachments)
 	return types.AIMessage{
 		Agent: agentState,
-		Id:    m.Id, SessionId: m.SessionId, Role: m.Role, Content: m.Content, Inputs: inputs, Attachments: attachments, RunId: m.RunId, Stage: m.Stage,
+		Id:    m.Id, SessionId: m.SessionId, Role: m.Role, Content: m.Content, Inputs: inputs, Attachments: attachments, RunId: m.RunId, ToolTraceCount: m.ToolTraceCount, Stage: m.Stage,
 		Tokens: m.Tokens, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 		Provider: m.Provider, Model: m.Model, CostMicros: m.CostMicros, FinishReason: m.FinishReason,
 		Status: m.Status, ErrorMessage: m.ErrorMessage,

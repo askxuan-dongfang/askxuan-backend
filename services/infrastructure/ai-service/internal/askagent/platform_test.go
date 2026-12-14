@@ -31,11 +31,11 @@ func TestPlatformFollowUpUsesUserConstraintsAndCurrentDate(t *testing.T) {
 		},
 	}
 	hook := Hooks{Call: func(_ context.Context, server, name, args string, next func() (string, error)) (string, error) {
-		if server != "local" || name != PlatformToolName || args != "{}" {
+		if server != "local" || name != PlatformToolName || args != `{"kind":"temple_service","date":"2026-12-05","period":"pm"}` {
 			t.Fatalf("private directory arguments reached trace: %q %q %q", server, name, args)
 		}
 		result, err := next()
-		if result != platformcatalog.Ready {
+		if result != `{"count":1,"status":"ready"}` {
 			t.Fatalf("directory result was not redacted in the trace: %q", result)
 		}
 		return result, err

@@ -206,13 +206,7 @@ func executeLiveTurn(ctx context.Context, s *svc.ServiceContext, session *model.
 			_ = s.RunModel.FailTool(context.Background(), id, "工具暂不可用", latency)
 			return "", err
 		}
-		summary := result
-		if name == "recall_memory" {
-			summary = "已检索当前用户明确保存的记忆"
-		}
-		if name == "read_report" {
-			summary = "已读取本会话关联的已解锁报告"
-		}
+		summary := toolSummary(name, result)
 		if err = s.RunModel.CompleteTool(callCtx, id, summary, latency); err != nil {
 			return "", err
 		}

@@ -131,6 +131,7 @@ type AIMessage struct {
 	Inputs           map[string]interface{} `json:"inputs,omitempty"`
 	Attachments      []AIImageAttachment    `json:"attachments,omitempty"`
 	RunId            int64                  `json:"runId"`
+	ToolTraceCount   int                    `json:"toolTraceCount"`
 	Tokens           int                    `json:"tokens"`
 	PromptTokens     int                    `json:"promptTokens"`
 	CompletionTokens int                    `json:"completionTokens"`

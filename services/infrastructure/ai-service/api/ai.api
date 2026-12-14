@@ -155,6 +155,7 @@ type (
         Inputs map[string]interface{} `json:"inputs,optional"`
 		Attachments []AIImageAttachment `json:"attachments,optional"`
 		RunId int64 `json:"runId"`
+        ToolTraceCount int `json:"toolTraceCount"`
         Tokens    int    `json:"tokens"`
         PromptTokens int `json:"promptTokens"`
         CompletionTokens int `json:"completionTokens"`
