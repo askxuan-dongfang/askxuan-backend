@@ -13,7 +13,14 @@ parser.add_argument("cache",type=Path)
 parser.add_argument("--http",help="optional private TaiBu HTTP endpoint (default: local compiled core)")
 parser.add_argument("--core",type=Path,default=Path(__file__).resolve().parents[3]/"ai-module-skills/taibu/packages/core")
 parser.add_argument("--cases",nargs="+",default=["1990-01-15T09:30","1992-05-17T22:24","2026-10-28T14:30"])
+parser.add_argument("--boundaries", action="store_true", help="include leap dates, solar-term changes, late Zi hour and year rollover")
 opts=parser.parse_args()
+if opts.boundaries:
+    opts.cases = list(dict.fromkeys([*opts.cases,
+        "1992-02-29T00:30", "2000-02-29T12:01", "2017-08-21T22:30",
+        "2017-08-21T23:30", "2017-08-22T00:30", "2024-02-04T15:00",
+        "2024-02-04T18:00", "2025-08-12T09:00", "2025-12-31T23:35",
+        "2026-01-01T00:15", "2026-06-21T15:40", "2026-12-21T10:02"]))
 cache=opts.cache.resolve()
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare.py")),str(cache)],check=True,stdout=subprocess.DEVNULL)
 

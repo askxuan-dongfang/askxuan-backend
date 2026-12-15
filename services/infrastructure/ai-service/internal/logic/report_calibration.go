@@ -49,14 +49,15 @@ const reportCalibrationInstruction = `report_calibration_v1
 只返回JSON：{"issues":[{"quote":"原文短句","basis":"输入或计算证据及冲突"}]}。`
 
 type reportCalibrationInput struct {
-	Topic         string               `json:"topic"`
-	Question      string               `json:"question"`
-	Inputs        json.RawMessage      `json:"confirmedInputs"`
-	ImageDataURLs []string             `json:"-"`
-	Calculations  json.RawMessage      `json:"calculations"`
-	Charts        []reportdoc.Block    `json:"charts"`
-	Sources       []reportdoc.Evidence `json:"retrievedSources"`
-	Draft         reportBody           `json:"draft"`
+	ReviewAnalysis bool                 `json:"-"`
+	Topic          string               `json:"topic"`
+	Question       string               `json:"question"`
+	Inputs         json.RawMessage      `json:"confirmedInputs"`
+	ImageDataURLs  []string             `json:"-"`
+	Calculations   json.RawMessage      `json:"calculations"`
+	Charts         []reportdoc.Block    `json:"charts"`
+	Sources        []reportdoc.Evidence `json:"retrievedSources"`
+	Draft          reportBody           `json:"draft"`
 }
 
 type reportCalibrationIssue struct {
@@ -88,6 +89,9 @@ func reportCalibrationRequest(req provider.Request, window int, input reportCali
 		return req, err
 	}
 	req.SystemPrompt = reportCalibrationInstruction + reportCalibrationSourceRules
+	if focus := analysisFocus[input.Topic]; input.ReviewAnalysis && focus != "" {
+		req.SystemPrompt += "\n另核查报告是否实际回答问题。若全文只是复述图表或笼统建议，找不到至少一处把具体依据、解释和本题取舍连起来的分析，或全文完全没有能区分备选解释的现实条件或验证办法，也算缺项。引用草稿现有的连续短句作 quote，basis 写清缺了哪一步及如何在已有资料内补足。不要因文风、措辞或缺少未经计算的内容报错。专题核对方向：" + focus
+	}
 	if input.Topic == "liuyao" {
 		req.SystemPrompt += reportCalibrationLiuyaoGroundingRules
 	}

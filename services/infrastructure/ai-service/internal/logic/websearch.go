@@ -16,6 +16,7 @@ func withWebSearch(s *svc.ServiceContext, raw string, enabled bool) (string, err
 		facts = map[string]any{}
 	}
 	delete(facts, "_webSearch")
+	delete(facts, "_compareReport")
 	if enabled {
 		facts["_webSearch"] = true
 	}

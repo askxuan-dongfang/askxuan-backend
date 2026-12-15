@@ -610,5 +610,587 @@
     "book": "诗经",
     "chapter": "既醉",
     "line": "介尔昭明"
+  },
+  {
+    "name": "维德",
+    "book": "诗经",
+    "chapter": "大明",
+    "line": "维德之行"
+  },
+  {
+    "name": "显允",
+    "book": "诗经",
+    "chapter": "湛露",
+    "line": "显允君子"
+  },
+  {
+    "name": "邦彦",
+    "book": "诗经",
+    "chapter": "羔裘",
+    "line": "邦之彦兮"
+  },
+  {
+    "name": "锡光",
+    "book": "诗经",
+    "chapter": "皇矣",
+    "line": "载锡之光"
+  },
+  {
+    "name": "思柔",
+    "book": "诗经",
+    "chapter": "桑扈",
+    "line": "旨酒思柔"
+  },
+  {
+    "name": "令闻",
+    "book": "诗经",
+    "chapter": "文王",
+    "line": "令闻不已"
+  },
+  {
+    "name": "令望",
+    "book": "诗经",
+    "chapter": "卷阿",
+    "line": "令闻令望"
+  },
+  {
+    "name": "清猗",
+    "book": "诗经",
+    "chapter": "伐檀",
+    "line": "河水清且涟猗"
+  },
+  {
+    "name": "斯年",
+    "book": "诗经",
+    "chapter": "下武",
+    "line": "于万斯年"
+  },
+  {
+    "name": "维祺",
+    "book": "诗经",
+    "chapter": "行苇",
+    "line": "寿考维祺"
+  },
+  {
+    "name": "攸归",
+    "book": "诗经",
+    "chapter": "泂酌",
+    "line": "民之攸归"
+  },
+  {
+    "name": "奕奕",
+    "book": "诗经",
+    "chapter": "车攻",
+    "line": "四牡奕奕"
+  },
+  {
+    "name": "如琢",
+    "book": "诗经",
+    "chapter": "淇奥",
+    "line": "如琢如磨"
+  },
+  {
+    "name": "如英",
+    "book": "诗经",
+    "chapter": "汾沮洳",
+    "line": "美如英"
+  },
+  {
+    "name": "攸宜",
+    "book": "诗经",
+    "chapter": "棫朴",
+    "line": "髦士攸宜"
+  },
+  {
+    "name": "芃芃",
+    "book": "诗经",
+    "chapter": "载驰",
+    "line": "芃芃其麦"
+  },
+  {
+    "name": "维叶",
+    "book": "诗经",
+    "chapter": "葛覃",
+    "line": "维叶萋萋"
+  },
+  {
+    "name": "清涟",
+    "book": "诗经",
+    "chapter": "伐檀",
+    "line": "河水清且涟猗"
+  },
+  {
+    "name": "叶蓁",
+    "book": "诗经",
+    "chapter": "桃夭",
+    "line": "其叶蓁蓁"
+  },
+  {
+    "name": "绿竹",
+    "book": "诗经",
+    "chapter": "淇奥",
+    "line": "绿竹猗猗"
+  },
+  {
+    "name": "如璋",
+    "book": "诗经",
+    "chapter": "卷阿",
+    "line": "如圭如璋"
+  },
+  {
+    "name": "清婉",
+    "book": "诗经",
+    "chapter": "野有蔓草",
+    "line": "清扬婉兮"
+  },
+  {
+    "name": "子佩",
+    "book": "诗经",
+    "chapter": "芄兰",
+    "line": "童子佩觿"
+  },
+  {
+    "name": "琼瑶",
+    "book": "诗经",
+    "chapter": "木瓜",
+    "line": "报之以琼瑶"
+  },
+  {
+    "name": "琼琚",
+    "book": "诗经",
+    "chapter": "有女同车",
+    "line": "佩玉琼琚"
+  },
+  {
+    "name": "佩玉",
+    "book": "诗经",
+    "chapter": "竹竿",
+    "line": "佩玉之傩"
+  },
+  {
+    "name": "琼华",
+    "book": "诗经",
+    "chapter": "着",
+    "line": "尚之以琼华乎而"
+  },
+  {
+    "name": "和鸣",
+    "book": "诗经",
+    "chapter": "有瞽",
+    "line": "肃雍和鸣"
+  },
+  {
+    "name": "维桑",
+    "book": "诗经",
+    "chapter": "小弁",
+    "line": "维桑与梓"
+  },
+  {
+    "name": "柔惠",
+    "book": "诗经",
+    "chapter": "崧高",
+    "line": "柔惠且直"
+  },
+  {
+    "name": "君德",
+    "book": "论语",
+    "chapter": "里仁第四",
+    "line": "君子怀德"
+  },
+  {
+    "name": "文茵",
+    "book": "诗经",
+    "chapter": "小戎",
+    "line": "文茵畅毂"
+  },
+  {
+    "name": "如圭",
+    "book": "诗经",
+    "chapter": "淇奥",
+    "line": "如圭如璧"
+  },
+  {
+    "name": "如月",
+    "book": "诗经",
+    "chapter": "天保",
+    "line": "如月之恒"
+  },
+  {
+    "name": "如升",
+    "book": "诗经",
+    "chapter": "天保",
+    "line": "如日之升"
+  },
+  {
+    "name": "如川",
+    "book": "诗经",
+    "chapter": "常武",
+    "line": "如川之流"
+  },
+  {
+    "name": "松柏",
+    "book": "诗经",
+    "chapter": "𫠆弁",
+    "line": "施于松柏"
+  },
+  {
+    "name": "南山",
+    "book": "诗经",
+    "chapter": "草虫",
+    "line": "陟彼南山"
+  },
+  {
+    "name": "载阳",
+    "book": "诗经",
+    "chapter": "七月",
+    "line": "春日载阳"
+  },
+  {
+    "name": "景福",
+    "book": "诗经",
+    "chapter": "小明",
+    "line": "介尔景福"
+  },
+  {
+    "name": "燕绥",
+    "book": "诗经",
+    "chapter": "南有嘉鱼",
+    "line": "嘉宾式燕绥之"
+  },
+  {
+    "name": "维翰",
+    "book": "诗经",
+    "chapter": "文王有声",
+    "line": "王后维翰"
+  },
+  {
+    "name": "云汉",
+    "book": "诗经",
+    "chapter": "棫朴",
+    "line": "倬彼云汉"
+  },
+  {
+    "name": "维扬",
+    "book": "诗经",
+    "chapter": "大明",
+    "line": "时维鹰扬"
+  },
+  {
+    "name": "灼华",
+    "book": "诗经",
+    "chapter": "桃夭",
+    "line": "灼灼其华"
+  },
+  {
+    "name": "燕婉",
+    "book": "诗经",
+    "chapter": "新台",
+    "line": "燕婉之求"
+  },
+  {
+    "name": "舒窈",
+    "book": "诗经",
+    "chapter": "月出",
+    "line": "舒窈纠兮"
+  },
+  {
+    "name": "月皎",
+    "book": "诗经",
+    "chapter": "月出",
+    "line": "月出皎兮"
+  },
+  {
+    "name": "鹿鸣",
+    "book": "诗经",
+    "chapter": "鹿鸣",
+    "line": "呦呦鹿鸣"
+  },
+  {
+    "name": "安乐",
+    "book": "诗经",
+    "chapter": "谷风",
+    "line": "将安将乐"
+  },
+  {
+    "name": "之光",
+    "book": "诗经",
+    "chapter": "鸡鸣",
+    "line": "月出之光"
+  },
+  {
+    "name": "秉文",
+    "book": "诗经",
+    "chapter": "清庙",
+    "line": "秉文之德"
+  },
+  {
+    "name": "江汉",
+    "book": "诗经",
+    "chapter": "四月",
+    "line": "滔滔江汉"
+  },
+  {
+    "name": "穆清",
+    "book": "诗经",
+    "chapter": "清庙",
+    "line": "于穆清庙"
+  },
+  {
+    "name": "之湄",
+    "book": "诗经",
+    "chapter": "蒹葭",
+    "line": "在水之湄"
+  },
+  {
+    "name": "乐知",
+    "book": "论语",
+    "chapter": "八佾第三",
+    "line": "乐其可知也"
+  },
+  {
+    "name": "敬事",
+    "book": "论语",
+    "chapter": "学而第壹",
+    "line": "敬事而信"
+  },
+  {
+    "name": "有信",
+    "book": "论语",
+    "chapter": "学而第壹",
+    "line": "言而有信"
+  },
+  {
+    "name": "博学",
+    "book": "论语",
+    "chapter": "颜渊第十二",
+    "line": "博学于文"
+  },
+  {
+    "name": "见贤",
+    "book": "论语",
+    "chapter": "里仁第四",
+    "line": "见贤思齐焉"
+  },
+  {
+    "name": "乐水",
+    "book": "论语",
+    "chapter": "雍也第六",
+    "line": "知者乐水"
+  },
+  {
+    "name": "亦悦",
+    "book": "论语",
+    "chapter": "学而第壹",
+    "line": "不亦悦乎"
+  },
+  {
+    "name": "依仁",
+    "book": "论语",
+    "chapter": "述而第七",
+    "line": "依于仁"
+  },
+  {
+    "name": "游艺",
+    "book": "论语",
+    "chapter": "述而第七",
+    "line": "游于艺"
+  },
+  {
+    "name": "笃志",
+    "book": "论语",
+    "chapter": "子张第十九",
+    "line": "博学而笃志"
+  },
+  {
+    "name": "近思",
+    "book": "论语",
+    "chapter": "子张第十九",
+    "line": "切问而近思"
+  },
+  {
+    "name": "温良",
+    "book": "论语",
+    "chapter": "学而第壹",
+    "line": "夫子温良恭俭让以得之"
+  },
+  {
+    "name": "安仁",
+    "book": "论语",
+    "chapter": "里仁第四",
+    "line": "仁者安仁"
+  },
+  {
+    "name": "立人",
+    "book": "论语",
+    "chapter": "雍也第六",
+    "line": "夫仁者己欲立而立人"
+  },
+  {
+    "name": "弘道",
+    "book": "论语",
+    "chapter": "卫灵公第十五",
+    "line": "人能弘道"
+  },
+  {
+    "name": "约礼",
+    "book": "论语",
+    "chapter": "雍也第六",
+    "line": "约之以礼"
+  },
+  {
+    "name": "行简",
+    "book": "论语",
+    "chapter": "雍也第六",
+    "line": "居敬而行简"
+  },
+  {
+    "name": "成美",
+    "book": "论语",
+    "chapter": "颜渊第十二",
+    "line": "君子成人之美"
+  },
+  {
+    "name": "乐之",
+    "book": "诗经",
+    "chapter": "关雎",
+    "line": "钟鼓乐之"
+  },
+  {
+    "name": "昭质",
+    "book": "楚辞",
+    "chapter": "大招",
+    "line": "昭质既设"
+  },
+  {
+    "name": "修能",
+    "book": "楚辞",
+    "chapter": "离骚",
+    "line": "又重之以修能"
+  },
+  {
+    "name": "杜衡",
+    "book": "楚辞",
+    "chapter": "九歌 湘夫人",
+    "line": "缭之兮杜衡"
+  },
+  {
+    "name": "云旗",
+    "book": "楚辞",
+    "chapter": "九怀 尊嘉",
+    "line": "云旗兮电骛"
+  },
+  {
+    "name": "若木",
+    "book": "楚辞",
+    "chapter": "离骚",
+    "line": "折若木以拂日兮"
+  },
+  {
+    "name": "嘉志",
+    "book": "楚辞",
+    "chapter": "九叹 愍命",
+    "line": "昔皇考之嘉志兮"
+  },
+  {
+    "name": "怀瑜",
+    "book": "楚辞",
+    "chapter": "九章 怀沙",
+    "line": "怀瑾握瑜兮"
+  },
+  {
+    "name": "怀兰",
+    "book": "楚辞",
+    "chapter": "九叹 逢纷",
+    "line": "怀兰蕙与衡芷兮"
+  },
+  {
+    "name": "云霏",
+    "book": "楚辞",
+    "chapter": "九章 涉江",
+    "line": "云霏霏而承宇"
+  },
+  {
+    "name": "远志",
+    "book": "楚辞",
+    "chapter": "九章 悲回风",
+    "line": "眇远志之所及兮"
+  },
+  {
+    "name": "高翔",
+    "book": "楚辞",
+    "chapter": "九辩",
+    "line": "将去君而高翔"
+  },
+  {
+    "name": "修洁",
+    "book": "楚辞",
+    "chapter": "九怀 株昭",
+    "line": "修洁处幽兮"
+  },
+  {
+    "name": "扬灵",
+    "book": "楚辞",
+    "chapter": "九歌 湘君",
+    "line": "扬灵兮未极"
+  },
+  {
+    "name": "芳菲",
+    "book": "楚辞",
+    "chapter": "离骚",
+    "line": "芳菲菲其弥章"
+  },
+  {
+    "name": "之洲",
+    "book": "诗经",
+    "chapter": "关雎",
+    "line": "在河之洲"
+  },
+  {
+    "name": "皓皓",
+    "book": "诗经",
+    "chapter": "扬之水",
+    "line": "白石皓皓"
+  },
+  {
+    "name": "闻歌",
+    "book": "论语",
+    "chapter": "阳货第十七",
+    "line": "闻弦歌之声"
+  },
+  {
+    "name": "芳华",
+    "book": "楚辞",
+    "chapter": "九章 怀沙",
+    "line": "羌芳华自中出"
+  },
+  {
+    "name": "之遥",
+    "book": "楚辞",
+    "chapter": "九辩",
+    "line": "靓杪秋之遥夜兮"
+  },
+  {
+    "name": "以安",
+    "book": "楚辞",
+    "chapter": "大招",
+    "line": "静以安只"
+  },
+  {
+    "name": "怀瑶",
+    "book": "楚辞",
+    "chapter": "哀时命",
+    "line": "怀瑶象而佩琼兮"
+  },
+  {
+    "name": "之源",
+    "book": "楚辞",
+    "chapter": "九章 悲回风",
+    "line": "吸湛露之浮源兮"
+  },
+  {
+    "name": "展诗",
+    "book": "楚辞",
+    "chapter": "九歌 东君",
+    "line": "展诗兮会舞"
   }
 ]

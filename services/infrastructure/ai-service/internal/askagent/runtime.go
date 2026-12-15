@@ -38,8 +38,10 @@ const Instruction = `只有工具列表提供 search_web 时才可以联网；�
 当前任务只允许已提供的只读工具，不能发送邮件、付款、创建订单或修改账户。`
 
 type Report struct {
+	Prepared       bool // Include the server calculation directly for detailed reports.
 	Title, Content string
-	Calculated     bool // Server-generated tool evidence from this run, never client prose.
+	CompareID      int64 // Selected for this user message only.
+	Calculated     bool  // Server-generated tool evidence from this run, never client prose.
 }
 type Clarification struct {
 	SkillCode string         `json:"skillCode"`
@@ -148,7 +150,20 @@ func Execute(ctx context.Context, chat model.BaseChatModel, input Input, mcp ein
 		}
 	}
 	if input.Report != nil {
-		tools = append(tools, &reportTool{report: *input.Report, hooks: hooks})
+		reader := &reportTool{report: *input.Report, hooks: hooks}
+		if input.Report.Prepared {
+			input.Messages = append([]*schema.Message{schema.UserMessage(calculationEvidencePrefix + input.Report.Content)}, input.Messages...)
+			input.Instruction += "\n本报告的结构化计算已按对象标注，置于第一条数据消息中。请直接读取，不要二次排盘、抽签或再请求同一份计算。"
+		} else if input.Report.CompareID > 0 {
+			pair, err := reader.InvokableRun(ctx, "{}")
+			if err != nil {
+				return out, err
+			}
+			out.ToolCalls++
+			input.Messages = append([]*schema.Message{schema.UserMessage(comparisonPrefix + pair)}, input.Messages...)
+		} else {
+			tools = append(tools, reader)
+		}
 	}
 	if input.PlatformLookup != nil {
 		input.Instruction += "\n平台目录以本轮工具返回为准。当前没有对应的查询能力时，不承诺平台价格、库存或预约场次。"

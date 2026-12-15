@@ -45,7 +45,13 @@ shortlist = """
 承宇 安之 陆离 怀信 高阳 远游 辰良 乐康 沅芷 兰芳 思君 安宁 嘉南 怀沙 明昭 怀柔 霁月
 雅南 俊彦 之翰 婉清 明德 允文 亦辰 若水 安贞 其羽 元吉 含章 自强 厚德 文明 有恒 之谦
 子安 令德 和乐 之兰 云中 予安 维夏 言笑 如云 景明 之南 宜家 静言 远道 敬之 予怀 昭明
+维德 显允 邦彦 锡光 思柔 令闻 令望 清猗 斯年 维祺 攸归 奕奕 如琢 如英 攸宜 芃芃 维叶 清涟 叶蓁 绿竹 如璋
+清婉 子佩 琼瑶 琼琚 佩玉 琼华 和鸣 维桑 柔惠 君德 文茵 如圭 如月 如升 如川 松柏 南山 载阳 景福 燕绥 维翰
+云汉 维扬 灼华 燕婉 舒窈 月皎 鹿鸣 安乐 之光 秉文 江汉 穆清 之湄 乐知 敬事 有信 博学 见贤 乐水 亦悦
+依仁 游艺 笃志 近思 温良 安仁 立人 弘道 约礼 行简 成美 乐之 昭质 修能 杜衡 云旗 若木 嘉志 怀瑜 怀兰
+云霏 远志 高翔 修洁 扬灵 芳菲 之洲 皓皓 闻歌 芳华 之遥 以安 怀瑶 之源 展诗
 """.split()
+shortlist = list(dict.fromkeys(shortlist))
 valid = {s:("",get_stroke_number_traditional(to_traditional(s[0])),
                 get_stroke_number_traditional(to_traditional(s[1]))) for s in shortlist}
 folder = root/"names/data"

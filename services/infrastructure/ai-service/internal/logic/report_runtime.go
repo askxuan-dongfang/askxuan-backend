@@ -185,6 +185,10 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 	if err != nil {
 		return empty, doc, usage, err
 	}
+	analysis := useCaseAnalysis(s.DetailedReports, s.AnalysisTopics, r.SkillCode)
+	// Only the two large natal reports approached the 10-minute deadline.
+	// Other topics retain their verified on-demand tool step.
+	preload := analysis && (r.SkillCode == "bazi" || r.SkillCode == "ziwei")
 	topic := s.PublishedAgent.Topic(r.SkillCode)
 	requiredTools := agent.RequiredReportTools(r.SkillCode)
 	toolCodes := requiredTools
@@ -255,12 +259,18 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		var data any = result
 		if structured := reportdoc.Structured(result); structured != nil {
 			data = structured
+			if analysis && agent.IsTopicTool(code) {
+				// The transport version stays in the private evidence only. It has
+				// no interpretive meaning and can leak into dream/date prose.
+				delete(structured, "version")
+			}
 			if s.DetailedReports {
 				var params map[string]any
 				if e := json.Unmarshal([]byte(args), &params); e != nil {
 					return e
 				}
 				computed = append(computed, computedChart{code, params, structured})
+
 			}
 		}
 		entry := map[string]any{"tool": code, "状态": "已计算", "data": data}
@@ -282,6 +292,17 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 			}
 			// Explicit subject labels accompany the persisted facts read by the model.
 			mcp.doc.Evidence = append(mcp.doc.Evidence, reportdoc.Evidence{Tool: "participant", Text: label + "的计算结果：\n" + result})
+		}
+		if s.DetailedReports && len(computed) == len(calculationEvidence) {
+			chart := computed[len(computed)-1]
+			if note := chartConvention(code, chart.args, chart.data); note != "" {
+				entry["排盘口径"] = note
+				title := "排盘口径"
+				if label != "" {
+					title = label + " · " + title
+				}
+				mcp.doc.Blocks = append(mcp.doc.Blocks, reportdoc.Block{Kind: "pairs", Title: title, Source: code, Items: []reportdoc.Item{{Label: "核对提示", Value: note}}})
+			}
 		}
 		return nil
 	}
@@ -323,7 +344,11 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 			return empty, doc, usage, e
 		}
 		calculationEvidence = append(calculationEvidence, extra...)
-		topicInstruction.WriteString("\n首段用日常语言回答本次具体问题。逐章写出本次实际依据、可成立的解释及可核对的行动。只引用已返回的内容。没有可检索的资料时不编造原文、书名或编号。")
+		if analysis {
+			topicInstruction.WriteString("\n" + analysisBrief + analysisFocus[r.SkillCode])
+		} else {
+			topicInstruction.WriteString("\n首段用日常语言回答本次具体问题。逐章写出本次实际依据、可成立的解释及可核对的行动。只引用已返回的内容。没有可检索的资料时不编造原文、书名或编号。")
+		}
 		switch r.SkillCode {
 		case "bazi":
 			topicInstruction.WriteString("分开叙述日主、月令、通根和岁运关系。以给定流年和三年对照作参考，不以数量定旺衰。")
@@ -394,7 +419,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		// A single labelled structured copy avoids burying the second participant
 		// under repeated text + JSON of the first participant's entire chart.
 		raw, _ := json.Marshal(calculationEvidence)
-		input.Report = &askagent.Report{Title: "本次已核验的计算依据", Content: string(raw), Calculated: true}
+		input.Report = &askagent.Report{Title: "本次已核验的计算依据", Content: string(raw), Calculated: true, Prepared: preload}
 		inventory := []string{}
 		for _, block := range mcp.doc.Blocks {
 			inventory = append(inventory, block.Title)
@@ -438,7 +463,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		}
 		if len(calculationEvidence) > initial {
 			raw, _ := json.Marshal(calculationEvidence)
-			input.Report = &askagent.Report{Title: "本次已核验的计算依据", Content: string(raw), Calculated: true}
+			input.Report = &askagent.Report{Title: "本次已核验的计算依据", Content: string(raw), Calculated: true, Prepared: preload}
 		}
 	}
 	text, modelCalls, reviews, protocolRepairs := out.Text, out.ModelCalls, 0, 0
@@ -456,6 +481,9 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 			}
 		} else {
 			conflict = errors.Join(validateReportCalculations(r, body, doc), validateReportImplementationDetails(body, doc), validateReportCitations(body, doc))
+			if analysis {
+				conflict = errors.Join(conflict, validateAnalysis(body.Content))
+			}
 			if topic != nil {
 				conflict = errors.Join(conflict, validateTopicChapters(r.ChaptersJSON, body.Content))
 			}
@@ -469,7 +497,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 				calculations = json.RawMessage(input.Report.Content)
 			}
 			checkInput := reportCalibrationInput{
-				Topic: r.SkillCode, Question: r.Question, Inputs: safeInputs, ImageDataURLs: imageURLs,
+				Topic: r.SkillCode, Question: r.Question, Inputs: safeInputs, ImageDataURLs: imageURLs, ReviewAnalysis: analysis,
 				Calculations: calculations, Charts: doc.Blocks, Sources: reportCalibrationSources(doc), Draft: body,
 			}
 			baseReview := req
@@ -577,6 +605,18 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		for _, evidence := range doc.Evidence {
 			if evidence.Tool == "report_calibration" {
 				audit = append(audit, evidence)
+			}
+		}
+		// A correction has the original draft, the complete calculation and the review.
+		// Avoid a second long reasoning pass for the edit. The independent reviewer
+		// below still gets the unchanged model, budget, image and original evidence.
+		if preload {
+			correction := req
+			correction.ThinkingEnabled = false
+			correction.ReasoningEffort = ""
+			chat, err = provider.NewEinoModel(ctx, s.Provider, correction)
+			if err != nil {
+				return empty, doc, usage, err
 			}
 		}
 		repaired, repairErr := askagent.Execute(ctx, chat, input, mcp, s.Guard, askagent.Hooks{})

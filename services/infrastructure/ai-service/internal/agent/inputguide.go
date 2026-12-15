@@ -191,7 +191,7 @@ func solarInputFields(code string) []Field {
 // The deployed v2 snapshot predates these optional fields. Reuse their catalog
 // definitions for open forms, saved drafts and server-side validation.
 func calculationFields(code string) []Field {
-	if !oneOf(code, "naming", "fengshui", "date_select") {
+	if !oneOf(code, "naming", "fengshui", "date_select", "dream", "fortune") {
 		return nil
 	}
 	var defs []ToolDefinition
@@ -204,7 +204,7 @@ func calculationFields(code string) []Field {
 			continue
 		}
 		for _, field := range def.InputSchema.Fields {
-			if oneOf(field.Key, "nameSource", "spatialMode", "facingDegrees", "flyingMethod", "flightYear", "flightMonth", "weekdayOnly") {
+			if oneOf(field.Key, "nameSource", "spatialMode", "facingDegrees", "flyingMethod", "flightYear", "flightMonth", "weekdayOnly", "dreamChange", "fortuneWindow") {
 				extra = append(extra, field)
 			}
 		}

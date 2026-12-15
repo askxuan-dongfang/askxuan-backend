@@ -418,6 +418,16 @@
             }
           ],
           "defaultValue": "unknown"
+        },
+        {
+          "key": "dreamChange",
+          "label": "与上次相比，有什么没变，什么变了？",
+          "type": "text",
+          "required": false,
+          "visibleWhen": {
+            "key": "recurrence",
+            "value": "repeated"
+          }
         }
       ]
     },
@@ -628,6 +638,27 @@
             "key": "fortuneMode",
             "value": "personal"
           }
+        },
+        {
+          "key": "fortuneWindow",
+          "label": "查看范围",
+          "type": "select",
+          "required": false,
+          "defaultValue": "day",
+          "visibleWhen": {
+            "key": "fortuneMode",
+            "value": "personal"
+          },
+          "options": [
+            {
+              "value": "day",
+              "label": "仅当天"
+            },
+            {
+              "value": "three",
+              "label": "前一天、当天与后一天"
+            }
+          ]
         }
       ]
     },

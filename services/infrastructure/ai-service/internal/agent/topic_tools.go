@@ -98,7 +98,7 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 	if err != nil {
 		return TopicEvidence{}, err
 	}
-	out := TopicEvidence{Version: "20260929.1", Source: "汉字读音词典与字符核验", Title: "名字读音与用字核验", Note: "逐字词典读音候选，多音字与姓氏读法须本人确认；不推断生僻程度，附字典笔画和适用范围内的五格；不生成吉凶分数。起名模式仅核验已填姓氏/候选，AI 新建议尚未核验。", Columns: []string{"已填名称", "字符数", "逐字读音候选", "待核对"}, Rows: [][]string{}}
+	out := TopicEvidence{Version: "20260929.1", Source: "汉字读音词典与字符核验", Title: "名字读音与用字核验", Note: "逐字词典读音候选，多音字与姓氏读法须本人确认；不推断生僻程度，附字典笔画和适用范围内的五格；不生成吉凶分数。起名模式仅核验已填姓氏/候选，AI 新建议尚未核验。", Columns: []string{"已填名称", "字符数", "逐字读音候选", "待核对", "连读声调（普通话字典音）"}, Rows: [][]string{}}
 	if personalName(in) {
 		var origins EvidenceChart
 		names, origins, err = sourcedNames(in)
@@ -114,7 +114,7 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 	opts.Style = pinyin.Tone
 	opts.Heteronym = true
 	for _, name := range names {
-		readings, notes := []string{}, []string{}
+		readings, notes, tones := []string{}, []string{}, []string{}
 		seen := map[rune]bool{}
 		for _, r := range name {
 			if seen[r] {
@@ -125,16 +125,28 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 				notes = append(notes, "命中避用字："+string(r))
 			}
 			if !unicode.Is(unicode.Han, r) {
+				tones = append(tones, "—")
 				readings = append(readings, string(r)+"：非汉字，保留原文")
 				continue
 			}
 			ps := pinyin.SinglePinyin(r, opts)
 			if len(ps) == 0 {
+				tones = append(tones, "待核")
 				readings = append(readings, string(r)+"：词典未覆盖")
 			} else {
 				readings = append(readings, string(r)+"："+strings.Join(ps, "/"))
 				if len(ps) > 1 {
+					tones = append(tones, "待定")
 					notes = append(notes, string(r)+"为多音字")
+				} else {
+					tone := "待核"
+					for i, vowels := range []string{"āēīōūǖ", "áéíóúǘ", "ǎěǐǒǔǚ", "àèìòùǜ"} {
+						if strings.ContainsAny(ps[0], vowels) {
+							tone = fmt.Sprint(i + 1)
+							break
+						}
+					}
+					tones = append(tones, tone)
 				}
 			}
 
@@ -145,11 +157,12 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 		if len(notes) == 0 {
 			notes = append(notes, "仍需核对方言谐音及实际使用环境")
 		}
-		out.Rows = append(out.Rows, []string{name, fmt.Sprint(utf8.RuneCountInString(name)), strings.Join(readings, "；"), strings.Join(notes, "；")})
+		out.Rows = append(out.Rows, []string{name, fmt.Sprint(utf8.RuneCountInString(name)), strings.Join(readings, "；"), strings.Join(notes, "；"), strings.Join(tones, " → ")})
 	}
 	return out, nil
 }
 func spaceEvidence(in map[string]any) TopicEvidence {
+	checks := EvidenceChart{Kind: "table", Title: "调整前后对照", Columns: []string{"已确认现象", "先试一步", "复查依据"}, Note: "一次只调整一项。以下是待尝试的办法，不是已经测得的结果。"}
 	out := TopicEvidence{Version: "20260929.1", Source: "空间观察与调整清单", Title: "空间观察与调整清单", Note: "本清单依据用户观察生成，不是建筑、消防验收。确认并校准的户型尺寸及所选下卦飞星另列图表，不推断住宅吉凶。", Columns: []string{"规则编号", "观察维度", "用户已确认", "下一步"}, Rows: [][]string{}}
 	for _, r := range []struct {
 		key, id, label string
@@ -165,6 +178,25 @@ func spaceEvidence(in map[string]any) TopicEvidence {
 			observed = [2]string{"未确认", "先观察并记录，不推断房屋存在问题"}
 		}
 		out.Rows = append(out.Rows, []string{r.id, r.label, observed[0], observed[1]})
+		var trial, measure string
+		switch stringValue(in[r.key]) {
+		case "glare":
+			trial, measure = "保持座位不变，只转动屏幕角度", "同一时段比较反光区域是否离开常用视线。若未变化，再单独测试遮光。"
+		case "dim":
+			trial, measure = "先移开一处可移动的遮挡", "同一时段在原位置读同一页文字，记录是否仍要开灯。"
+		case "stuffy":
+			trial, measure = "记录闷感出现的地点、时段和开窗情况", "对比同一时段不同通风状态下的感受。持续异常时请专业人员排查。"
+		case "blocked":
+			trial, measure = "先移开一件占道的可移动物品", "沿相同路线再走一遍，比较需要绕行或侧身的次数。"
+		case "disturbing":
+			trial, measure = "同一时段换一个临时工作位置", "记录相同时间内被打断的次数，再决定是否调整家具。"
+		}
+		if trial != "" {
+			checks.Rows = append(checks.Rows, []string{observed[0], trial, measure})
+		}
+	}
+	if len(checks.Rows) > 0 {
+		out.Charts = append(out.Charts, checks)
 	}
 	return out
 }
@@ -182,6 +214,9 @@ func dreamEvidence(in map[string]any) TopicEvidence {
 		frequency = "未填写"
 	}
 	out.Rows = append(out.Rows, []string{"DREAM-RECURRENCE", "重复情况", frequency, "若再次出现，可以记录相同与变化之处。"})
+	if detail := strings.TrimSpace(stringValue(in["dreamChange"])); detail != "" && in["recurrence"] == "repeated" {
+		out.Rows = append(out.Rows, []string{"DREAM-CHANGE", "与上次相比", detail, "相同场景里的选择、结局和醒后感受有什么变化？"})
+	}
 	return out
 }
 func comparisonDates(in map[string]any) ([]string, error) {
@@ -383,6 +418,26 @@ func (c *MCPClient) fortuneEvidence(ctx context.Context, in map[string]any) (Top
 		out.Rows = append(out.Rows, []string{"流日十神", v})
 	}
 	out.Calculations = append(out.Calculations, map[string]any{"tool": "almanac", "arguments": args, "data": m})
+	if args["dayMaster"] != nil && in["fortuneWindow"] == "three" {
+		day, _ := time.Parse("2006-01-02", stringValue(args["date"]))
+		trend := EvidenceChart{Kind: "table", Title: "三日对照", Columns: []string{"日期", "日干支", "流日十神"}, Note: "三个公历日使用同一日主。只对照流日，不推算整月或大运。"}
+		for _, offset := range []int{-1, 0, 1} {
+			date := day.AddDate(0, 0, offset).Format("2006-01-02")
+			row := coords
+			if offset != 0 {
+				data, e := c.topicRemote(ctx, "almanac", map[string]any{"date": date, "dayMaster": args["dayMaster"]})
+				if e != nil {
+					return out, e
+				}
+				row = object(data["基础与个性化坐标"])
+			}
+			if stringValue(row["日期"]) != date || stringValue(row["日干支"]) == "" || stringValue(row["流日十神"]) == "" {
+				return out, errors.New("三日对照缺少对应日期的流日依据")
+			}
+			trend.Rows = append(trend.Rows, []string{date, stringValue(row["日干支"]), stringValue(row["流日十神"])})
+		}
+		out.Charts = append(out.Charts, trend)
+	}
 	return out, nil
 }
 func (c *MCPClient) callTopic(ctx context.Context, code, args string) (string, error) {
@@ -418,7 +473,9 @@ func (c *MCPClient) callTopic(ctx context.Context, code, args string) (string, e
 		}
 	case "fengshui":
 		out = spaceEvidence(in)
-		out.Charts, err = spatialCharts(in)
+		var spatial []EvidenceChart
+		spatial, err = spatialCharts(in)
+		out.Charts = append(spatial, out.Charts...)
 	case "dream":
 		out = dreamEvidence(in)
 	case "date_select":

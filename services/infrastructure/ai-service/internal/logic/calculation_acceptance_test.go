@@ -5,11 +5,13 @@ package logic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"github.com/askxuan/ai-service/internal/agentops"
 	"github.com/askxuan/ai-service/internal/config"
 	"github.com/askxuan/ai-service/internal/model"
+	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/ai-service/internal/types"
@@ -48,10 +51,48 @@ func TestSyntheticCalculationReport(t *testing.T) {
 	skills := model.NewSkillModel(db)
 	ops := agentops.New(&agentops.SQLRepository{DB: db}, skills, manager.VersionedSnapshot, mcp, true)
 	ops.RuntimeMode = "harness"
-	base := &svc.ServiceContext{Config: c, DB: db, Settings: manager, AgentOps: ops, MCP: mcp, SkillModel: skills, DetailedReports: os.Getenv("AI_TAIBU_V4_ENABLED") == "true"}
+	base := &svc.ServiceContext{AnalysisTopics: "*", Config: c, DB: db, Settings: manager, AgentOps: ops, MCP: mcp, SkillModel: skills, DetailedReports: os.Getenv("AI_TAIBU_V4_ENABLED") == "true"}
 	s, err := base.Runtime().AskRuntimeFor(ctx, "synthetic-calculation-qa")
 	if err != nil || !s.DetailedReports || s.AgentVersion == 0 {
 		t.Fatal("live profile not selected")
+	}
+	// Optional synthetic coverage of another customer-enabled route. Never write
+	// to the model library, publish a draft, or change the production fallback.
+	if id := os.Getenv("WX_TEST_MODEL"); id != "" {
+		candidates, err := s.Models.CustomerList(ctx, s.CustomerModelIDs)
+		if err != nil || candidates.Stale {
+			t.Fatal("active models unavailable")
+		}
+		if id == "list" {
+			for _, option := range candidates.List {
+				t.Logf("test_option name=%.48s id=%.60s vision=%v window=%d output=%d", option.Name, option.ID, option.SupportsVision, option.ContextWindow, option.MaxOutputTokens)
+			}
+			return
+		}
+		if !slices.ContainsFunc(candidates.List, func(m provider.ModelOption) bool { return m.ID == id }) {
+			t.Fatal("unknown or inactive test model")
+		}
+		profile := *s
+		profile.AIConfig.ReportModel = id
+		s = &profile
+	}
+	if os.Getenv("WX_MODEL_PROBE") == "yes" {
+		selected, err := selectReportModel(ctx, s, "bazi")
+		if err != nil {
+			t.Fatal("report model unavailable")
+		}
+		probe, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		out, e := s.Provider.Complete(probe, provider.Request{Model: selected, SessionID: fmt.Sprint("synthetic-report-check-", time.Now().UnixMilli()), Messages: []provider.Message{{Role: "user", Content: "只回复汉字好。"}}, MaxTokens: 48})
+		if e != nil {
+			reportTestFailure(t, e)
+			t.Fatal("model probe failed")
+		}
+		if out == nil || strings.TrimSpace(out.Content) == "" {
+			t.Fatal("model probe empty")
+		}
+		t.Log("configured report model replied")
+		return
 	}
 	products, err := ReportProducts(ctx, s)
 	if err != nil {
@@ -59,17 +100,17 @@ func TestSyntheticCalculationReport(t *testing.T) {
 	}
 	t.Logf("profile version=%d products=%d knowledge=%v", s.AgentVersion, len(products), s.KnowledgeEnabled)
 	requests := []struct{ code, question, params, want string }{
-		{"ziwei", "对比参考日和一年后事业协作的关注点。分开写本命官禄宫与流月命宫，给出合作前能问的两句话。", `{"birthDate":"1992-05-18","birthTime":"00:30","gender":"male","calendarType":"solar","timeBasis":"true_solar","birthplace":"新疆乌鲁木齐市沙依巴克区","targetDate":"2026-10-28","focusPalace":"官禄"}`, "ziwei_palace"},
-		{"bazi", "希望独立开发之外开始做技术评审，暂时不带团队。比较三年参考资料，给出最近一个月的试做建议。", `{"calendarType":"solar","birthDate":"1990-01-15","birthTime":"09:30","timeBasis":"beijing","gender":"male","targetDate":"2026-10-28"}`, "bazi_liunian_scan"},
-		{"marriage", "我喜欢计划，对方喜欢随性，一起旅行怎么约定临时改行程？请分别保留双方身份和实际资料。", `{"calendarType":"solar","birthDate":"1990-01-15","birthTime":"09:30","timeBasis":"beijing","gender":"male","partnerCalendarType":"solar","partnerBirthDate":"1992-08-03","partnerBirthTime":"14:00","partnerTimeBasis":"beijing","partnerGender":"female"}`, "bazi_hepan"},
+		{"ziwei", "我想把一个独立负责的项目交给两人合作。现在和一年后，分别要先谈决定权还是分工？请结合官禄与交友相关宫位分析。", `{"birthDate":"1992-05-18","birthTime":"00:30","gender":"male","calendarType":"solar","timeBasis":"true_solar","birthplace":"新疆乌鲁木齐市沙依巴克区","targetDate":"2026-10-28","focusPalace":"官禄"}`, "ziwei_palace"},
+		{"bazi", "我平时独立开发，想试着做技术评审，又担心会议挤掉写代码的时间。未来三年该怎样安排？这个月可以做一次什么尝试？", `{"calendarType":"solar","birthDate":"1990-01-15","birthTime":"09:30","timeBasis":"beijing","gender":"male","targetDate":"2026-10-28"}`, "bazi_liunian_scan"},
+		{"marriage", "我习惯把行程排满，对方想到了当地再决定。一起旅行时，临时改行程该怎么商量才不会让一个人总在让步？", `{"calendarType":"solar","birthDate":"1990-01-15","birthTime":"09:30","timeBasis":"beijing","gender":"male","partnerCalendarType":"solar","partnerBirthDate":"1992-08-03","partnerBirthTime":"14:00","partnerTimeBasis":"beijing","partnerGender":"female"}`, "bazi_hepan"},
 		{"qimen", "新设计需要评审。先约两人看原型，还是整理完整方案再开会？列出值使宫与现场待确认条件。", `{"eventTime":"2026-10-28T14:30","timeBasis":"true_solar","location":"新疆乌鲁木齐市沙依巴克区"}`, "qimen_palace"},
 		{"liuyao", "项目先试用还是先讨论全部流程？只比较两种方案成立的条件，团队准备情况未知。", `{"method":"number","numbers":"5 7 2","yongShenTarget":"兄弟","timeBasis":"beijing"}`, "liuyao_line"},
 		{"tarot", "是否先试听周末插画课？逐张结合位置给自问和行动，课程时长、价格待核实。", `{"spread":"three"}`, "tarot"},
-		{"date_select", "在下列范围内选一个搬家日，逐日区分移徙的宜忌，安床另列。物业档期尚未确认。", `{"dateMode":"range","event":"搬家","targetDate":"2026-11-07","endDate":"2026-11-10","weekdayOnly":"all"}`, "almanac_select"},
-		{"fortune", "当天要评审还要学习，按已知日程给一个清单，区分黄历和实际安排。", `{"targetDate":"2026-10-10","fortuneMode":"general"}`, "fortune"},
+		{"date_select", "想在这四天里搬家，最好一次把床也安好。物业还没回信，哪天优先约？如果分两次怎么安排？", `{"dateMode":"range","event":"搬家","targetDate":"2026-11-07","endDate":"2026-11-10","weekdayOnly":"all"}`, "almanac_select"},
+		{"fortune", "我有一份方案要评审，还想留半天学新工具，前后能挪一天。三天怎么分配更合适？", `{"targetDate":"2026-10-10","fortuneMode":"personal","fortuneWindow":"three","birthDate":"1990-01-15","birthTime":"09:30","timeBasis":"beijing","calendarType":"solar","gender":"male"}`, "fortune"},
 		{"fengshui", "向度已实测，说明替卦、宅卦和流年流月的区别。预算五百元，如何先排查桌面反光？", `{"scene":"home","spatialMode":"flying","period":"9","facingDegrees":"185","flyingMethod":"substitute","flightYear":"2026","flightMonth":"9","daylight":"glare"}`, "fengshui"},
-		{"naming", "陈姓孩子起名，比较工具列出的所有候选，保留取字出处、读音和避用字核对。", `{"mode":"create","surname":"陈","nameSource":"shijing","avoidChars":"伟强","preferences":"清雅，喜欢清字"}`, "naming"},
-		{"dream", "我正在准备汇报。在梦里找不到检票口，朋友指路后发现忘带行李。请区分梦境与现实，给三个记录问题。", `{"dream":"在车站找不到检票口，朋友指路后发现忘带行李","feeling":"先着急，醒来后松了一口气","recentContext":"准备汇报"}`, "dream"},
+		{"naming", "想给陈姓孩子从《诗经》里取一个清雅、叫起来不费劲的名字。喜欢清字，家里已有伟和强，哪个更合适，为什么？", `{"mode":"create","surname":"陈","nameSource":"shijing","avoidChars":"伟强","preferences":"清雅，喜欢清字"}`, "naming"},
+		{"dream", "准备汇报期间，我又梦到在车站找不到检票口。这回有人带路，我却发现行李忘了带。为什么快赶上车时反而更急？", `{"dream":"在车站找不到检票口，朋友指路后发现忘带行李","feeling":"先着急，醒来后松了一口气","recentContext":"准备汇报","recurrence":"repeated","dreamChange":"上次一直没找到检票口，这次朋友带我找到了，我才开始担心行李"}`, "dream"},
 		{"face_palm", "这是合成掌心图。只比较图中可见线条、相对位置、清晰程度，标出无法辨认的部分。", `{"mode":"palm"}`, ""},
 	}
 	selected := strings.Split(os.Getenv("WX_TOPICS"), ",")
@@ -132,7 +173,7 @@ func TestSyntheticCalculationReport(t *testing.T) {
 			}
 			t.Logf("model=%s calls=%d completion=%d tools=%v blocks=%d characters=%d", usage.Model, doc.ModelCalls, usage.CompletionTokens, tools, len(doc.Blocks), utf8.RuneCountInString(body.Content))
 			if e != nil {
-				t.Logf("error_type=%T", e)
+				reportTestFailure(t, e)
 				for _, ev := range doc.Evidence {
 					if ev.Tool == "report_calibration" {
 						var diag struct {
@@ -149,6 +190,9 @@ func TestSyntheticCalculationReport(t *testing.T) {
 					}
 				}
 				t.Fatal("generation failed")
+			}
+			if e := validateAnalysis(body.Content); e != nil {
+				t.Fatal(e)
 			}
 			if !validReportBody(body) || s.Guard.ValidateOutput(body.Summary+body.Content) != nil || usage.CompletionTokens == 0 || usage.Model == "mock" {
 				t.Fatal("real report quality check failed")
@@ -171,4 +215,16 @@ func TestSyntheticCalculationReport(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only record error categories and response codes, never provider payloads.
+func reportTestFailure(t *testing.T, e error) {
+	t.Helper()
+	var upstream *provider.HTTPError
+	if errors.As(e, &upstream) {
+		t.Logf("error_type=%T status=%d", e, upstream.StatusCode)
+		return
+	}
+	marker := regexp.MustCompile(`(?i)status(?: code|_code)?[ =:]+[45][0-9]{2}|rate limit|quota|insufficient balance|deadline exceeded|empty content|exhausted|context length|model call limit|connection reset|context budget|reasoning budget`).FindString(e.Error())
+	t.Logf("error_type=%T category=%q", e, marker)
 }
