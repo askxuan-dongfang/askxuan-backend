@@ -216,6 +216,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 	}
 	mcp = &reportMCP{s: s, cache: map[string]string{}, doc: doc}
 	calculationEvidence := []map[string]any{}
+	var computed []computedChart
 	if err = stage("calculating"); err != nil {
 		return empty, doc, usage, err
 	}
@@ -254,6 +255,13 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		var data any = result
 		if structured := reportdoc.Structured(result); structured != nil {
 			data = structured
+			if s.DetailedReports {
+				var params map[string]any
+				if e := json.Unmarshal([]byte(args), &params); e != nil {
+					return e
+				}
+				computed = append(computed, computedChart{code, params, structured})
+			}
 		}
 		entry := map[string]any{"tool": code, "状态": "已计算", "data": data}
 		if label != "" {
@@ -304,6 +312,35 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		next["targetDate"] = target.AddDate(1, 0, 0).Format("2006-01-02")
 		if e := calculate("ziwei_horoscope", next, "一年后参考"); e != nil {
 			return empty, doc, usage, e
+		}
+	}
+	if s.DetailedReports {
+		if len(computed) != len(calculationEvidence) {
+			return empty, doc, usage, errors.New("missing primary chart data")
+		}
+		extra, e := mcp.details(ctx, r, computed, facts)
+		if e != nil {
+			return empty, doc, usage, e
+		}
+		calculationEvidence = append(calculationEvidence, extra...)
+		topicInstruction.WriteString("\n首段用日常语言回答本次具体问题。逐章写出本次实际依据、可成立的解释及可核对的行动。只引用已返回的内容。没有可检索的资料时不编造原文、书名或编号。")
+		switch r.SkillCode {
+		case "bazi":
+			topicInstruction.WriteString("分开叙述日主、月令、通根和岁运关系。以给定流年和三年对照作参考，不以数量定旺衰。")
+		case "marriage":
+			topicInstruction.WriteString("先用两行分别列出你和对方的四柱与日主，再写双方的日主互见。单盘八个字表层计数与合盘含藏干的有无是两种统计，不混用或据此推断旺衰。跨盘只选一到两条关系写明双方各自的柱位，日主互见与日支合冲分别看。双方的现实偏好只引用问题，禁止由命盘推定性格、经历、行为或相处结果。只把假设的行程、费用和沟通方式写成可协商的建议。")
+		case "ziwei":
+			topicInstruction.WriteString("分别写本宫、三方四正、飞入飞出与两期运限。区分本命星位置、流月命宫叠宫和四化星所在宫位。")
+		case "liuyao":
+			topicInstruction.WriteString("逐爻资料来自原卦，说明动静、取用与成立条件。不由小事可行推出大事必败。")
+		case "qimen":
+			topicInstruction.WriteString("从值使落宫查宫、星、门、神，分清盘面和实施条件。")
+		case "naming":
+			topicInstruction.WriteString("已有候选取字表时仅比较列出的候选，保留原句和篇名，优先排除避用字。原句出处来自取字表，不能改写为知识检索引用。")
+		case "fengshui":
+			topicInstruction.WriteString("将空间观察、已校准图纸、飞星与宅卦各自说明。流年与节气月只在实际计算时展开。")
+		case "date_select":
+			topicInstruction.WriteString("保留每个实际候选日，工作安排依据调休字段，区间统计和逐日结果分列。")
 		}
 	}
 	phase = "model_selection"

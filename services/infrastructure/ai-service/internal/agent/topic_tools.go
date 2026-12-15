@@ -99,7 +99,17 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 		return TopicEvidence{}, err
 	}
 	out := TopicEvidence{Version: "20260929.1", Source: "汉字读音词典与字符核验", Title: "名字读音与用字核验", Note: "逐字词典读音候选，多音字与姓氏读法须本人确认；不推断生僻程度，附字典笔画和适用范围内的五格；不生成吉凶分数。起名模式仅核验已填姓氏/候选，AI 新建议尚未核验。", Columns: []string{"已填名称", "字符数", "逐字读音候选", "待核对"}, Rows: [][]string{}}
-	out.Charts = nameCharts(in, names)
+	if personalName(in) {
+		var origins EvidenceChart
+		names, origins, err = sourcedNames(in)
+		if err != nil {
+			return out, err
+		}
+		out.Charts = append(out.Charts, origins)
+		out.Note = "下列候选来自取字原句，读音与笔画分别按字典复核。多音字、方言读法仍待确认。"
+		out.Columns[0] = "候选名字"
+	}
+	out.Charts = append(out.Charts, nameCharts(in, names)...)
 	opts := pinyin.NewArgs()
 	opts.Style = pinyin.Tone
 	opts.Heteronym = true
@@ -212,6 +222,9 @@ func comparisonDates(in map[string]any) ([]string, error) {
 		if stringValue(in["weekdayOnly"]) == "weekdays" && (t.Weekday() == time.Saturday || t.Weekday() == time.Sunday) {
 			continue
 		}
+		if stringValue(in["weekdayOnly"]) == "workdays_cn" && (t.Year() < 2026 || t.Year() > 2027) {
+			return nil, errors.New("调休数据仅覆盖 2026–2027 年")
+		}
 		if !seen[d] {
 			out = append(out, d)
 			seen[d] = true
@@ -273,11 +286,8 @@ func (c *MCPClient) datesEvidence(ctx context.Context, in map[string]any) (Topic
 	if e != nil {
 		return TopicEvidence{}, e
 	}
-	out := TopicEvidence{Version: "20260929.1", Source: "传统黄历宜忌逐项对照", Title: "日期逐日对照", Note: "只匹配黄历实际宜忌，不作吉日评分；仅星期一至五不包含法定节假日或调休判断。任何日期查询失败则整次不发布，避免以缺失结果推荐。", Columns: []string{"日期", "星期", "事项匹配", "宜", "忌"}, Rows: [][]string{}}
-	event := strings.TrimSpace(stringValue(in["event"]))
-	if alias := map[string]string{"结婚": "嫁娶", "婚礼": "嫁娶", "开业": "开市", "搬家": "移徙", "入住": "入宅"}[event]; alias != "" {
-		event = alias
-	}
+	out := TopicEvidence{Version: "20260929.1", Source: "传统黄历宜忌逐项对照", Title: "日期逐日对照", Note: "只匹配黄历实际宜忌，不作吉日评分；星期筛选与中国大陆工作日筛选分开，后者按 2026–2027 年调休表。任何日期查询失败则整次不发布，避免以缺失结果推荐。", Columns: []string{"日期", "星期", "事项匹配", "宜", "忌"}, Rows: [][]string{}}
+	event := AlmanacActivity(stringValue(in["event"]))
 	for _, date := range dates {
 		if e = ctx.Err(); e != nil {
 			return out, e
@@ -288,6 +298,16 @@ func (c *MCPClient) datesEvidence(ctx context.Context, in map[string]any) (Topic
 		}
 		if stringValue(object(m["基础与个性化坐标"])["日期"]) != date {
 			return out, errors.New("almanac date mismatch")
+		}
+		schedule := stringValue(object(m["基础与个性化坐标"])["工作安排"])
+		if stringValue(in["weekdayOnly"]) == "workdays_cn" {
+			switch schedule {
+			case "放假", "周末":
+				continue
+			case "调休上班", "工作日":
+			default:
+				return out, errors.New("未取得工作日依据，不能筛选调休日期")
+			}
 		}
 		terms := object(m["择日宜忌"])
 		if terms == nil || terms["宜"] == nil || terms["忌"] == nil {
@@ -311,8 +331,14 @@ func (c *MCPClient) datesEvidence(ctx context.Context, in map[string]any) (Topic
 		}
 		t, _ := time.Parse("2006-01-02", date)
 		day := []string{"日", "一", "二", "三", "四", "五", "六"}[t.Weekday()]
+		if schedule != "" {
+			day += " · " + schedule
+		}
 		out.Rows = append(out.Rows, []string{date, "星期" + day, status, strings.Join(yes, "、"), strings.Join(no, "、")})
 		out.Calculations = append(out.Calculations, map[string]any{"tool": "almanac", "arguments": map[string]any{"date": date}, "data": m})
+	}
+	if len(out.Rows) == 0 {
+		return out, errors.New("所选日期内没有符合偏好的工作日")
 	}
 	return out, nil
 }
@@ -376,7 +402,19 @@ func (c *MCPClient) callTopic(ctx context.Context, code, args string) (string, e
 	case "naming":
 		out, err = namingEvidence(in)
 		if err == nil {
-			out.Charts = append(out.Charts, nameSearch(ctx, in)...)
+			lookup := in
+			if personalName(in) {
+				lookup = map[string]any{}
+				for k, v := range in {
+					lookup[k] = v
+				}
+				var selected []string
+				for _, row := range out.Rows {
+					selected = append(selected, row[0])
+				}
+				lookup["name"] = strings.Join(selected, "、")
+			}
+			out.Charts = append(out.Charts, nameSearch(ctx, lookup)...)
 		}
 	case "fengshui":
 		out = spaceEvidence(in)
@@ -395,4 +433,12 @@ func (c *MCPClient) callTopic(ctx context.Context, code, args string) (string, e
 	}
 	b, err := json.Marshal(out)
 	return string(b), err
+}
+
+func AlmanacActivity(event string) string {
+	event = strings.TrimSpace(event)
+	if alias := map[string]string{"结婚": "嫁娶", "婚礼": "嫁娶", "开业": "开市", "搬家": "移徙", "入住": "入宅"}[event]; alias != "" {
+		return alias
+	}
+	return event
 }

@@ -25,7 +25,7 @@ func GuidedInputSchema(code, raw string) string {
 		}
 		fields = visible
 	}
-	for _, field := range solarInputFields(code) {
+	for _, field := range append(solarInputFields(code), calculationFields(code)...) {
 		encoded, _ := json.Marshal(field)
 		var value map[string]interface{}
 		_ = json.Unmarshal(encoded, &value)
@@ -174,8 +174,40 @@ func solarInputFields(code string) []Field {
 			fields = append(fields, field)
 		}
 	}
+	if code == "bazi" {
+		fields = append(fields, Field{Key: "targetDate", Label: "流年参考日期（选填）", Type: "date", HelpText: "按公历年份查看当年及随后两年。留空以今年为起点。"})
+	}
 	if code == "ziwei" {
+		choices := []Option{{Value: "auto", Label: "按问题选择"}}
+		for _, p := range []string{"命宫", "官禄", "夫妻", "仆役", "财帛", "迁移", "田宅", "福德", "父母", "兄弟", "子女", "疾厄"} {
+			choices = append(choices, Option{Value: p, Label: p})
+		}
+		fields = append(fields, Field{Key: "focusPalace", Label: "重点宫位", Type: "select", DefaultValue: "auto", Options: choices})
 		fields = append(fields, Field{Key: "targetDate", Label: "运限参考日期（选填）", Type: "date", HelpText: "留空以生成当天为起点，同时核对一年后的运限。"})
 	}
 	return fields
+}
+
+// The deployed v2 snapshot predates these optional fields. Reuse their catalog
+// definitions for open forms, saved drafts and server-side validation.
+func calculationFields(code string) []Field {
+	if !oneOf(code, "naming", "fengshui", "date_select") {
+		return nil
+	}
+	var defs []ToolDefinition
+	if json.Unmarshal(topicCatalogJSON, &defs) != nil {
+		return nil
+	}
+	var extra []Field
+	for _, def := range defs {
+		if def.Code != code {
+			continue
+		}
+		for _, field := range def.InputSchema.Fields {
+			if oneOf(field.Key, "nameSource", "spatialMode", "facingDegrees", "flyingMethod", "flightYear", "flightMonth", "weekdayOnly") {
+				extra = append(extra, field)
+			}
+		}
+	}
+	return extra
 }

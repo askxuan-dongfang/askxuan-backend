@@ -1,0 +1,58 @@
+{
+  "wind": {
+    "repo": "voidforall/fengshui.skill",
+    "commit": "a17780098a4a6bfb5336d044d79f96f0151e32fc",
+    "files": {
+      "LICENSE": "fe26f0e611e59a763fad63b6b1e6b9eecc3dc6492535cd84a6aa3ee42d3491e0",
+      "skills/fengshui-master/scripts/kanyu/__init__.py": "e4fa15db199e18692547c4a656db61c49ce95c641a93ef9a8ca351a367027d17",
+      "skills/fengshui-master/scripts/kanyu/bazhai.py": "55ab941471c989b44fcff6b5af4789bb932545ec39150057fbe7e479c5991e08",
+      "skills/fengshui-master/scripts/kanyu/core.py": "e3cc3d69f3f2720e55831ba901fb1c603ea485a1f89b3da89fe001243ed97012",
+      "skills/fengshui-master/scripts/kanyu/feixing.py": "f799b3d0feeb1f9627079951137f7858013b479a8eb87353557ed420bae5f3f5",
+      "skills/fengshui-master/scripts/kanyu/zibai.py": "8e9266a7ecc0d95afb461670695fe1135cef7d8ec979c2f97e6ac490b9f4fc1f"
+    }
+  },
+  "num": {
+    "repo": "FANzR-arch/Numerologist_skills",
+    "commit": "cf1f2ea122a64aa84978f8b076eb8ee4536a435f",
+    "files": {
+      "LICENSE": "f5c9af2d1c60b528097145fdbfc8afeab533c99af30feac559842d3826da379e",
+      "bazi/scripts/bazi_cli.py": "fb1c969f6555c12c2b5506795087df473d1ba734ae18844cdbc9f7c5f89fc22f",
+      "bazi/scripts/calendar_core.py": "5d4a5014433ca409640a74fec6300c1047a6bb163f8f4271de364b1497cb0d32",
+      "core/calendar_core.py": "89fd341a0083613e05957075c24ca6984bf1871a89f8a9e94b4305bf6f232d2f",
+      "qimen-dunjia/scripts/calendar_core.py": "5d4a5014433ca409640a74fec6300c1047a6bb163f8f4271de364b1497cb0d32",
+      "qimen-dunjia/scripts/qimen_cli.py": "b43e554654ef038c8fa7e2f3a6cfd5d26fa71ae81f3e61dbc7b942bdd0dcd2f4",
+      "ziwei-doushu/scripts/calendar_core.py": "5d4a5014433ca409640a74fec6300c1047a6bb163f8f4271de364b1497cb0d32",
+      "ziwei-doushu/scripts/ziwei_cli.py": "eca7e3dca9857e39258518964ef18a747d1eddab8a612aaa37e79758ea7a50df",
+      "ziwei-doushu/scripts/ziwei_verify.py": "fd6405720a5d8674d9fe07e468395ba0532bf0efebd91b0d889d9a589a865c67"
+    }
+  },
+  "names": {
+    "repo": "NanBox/PiPiName",
+    "commit": "e67eb674c197157d78c0c29bf2a89b1227700032",
+    "files": {
+      "LICENSE": "6cc834381eb1de255d51f44cdc20cc18e02c1930316e565e5b3a37674bf84ea6",
+      "data/chaizi-ft.dat": "2b91c998e96b5375e6a7caf4b6903fa7e73ea355cf8b7dcabe09079b89135c4d",
+      "data/stoke.dat": "4fe2622897190db05ffc568f116fad8fe2f08c9a28f178111487c8c3c14a1fe6",
+      "data/周易.txt": "cdb321f97f8b2a0eb042808eb6fac6f8a38099522dec3b5a01db49b4d9ad26f1",
+      "data/楚辞.txt": "67f71add2da1914b77ab46478a121e0c14cbc6e28ead299a5c2a2de7aea05f2d",
+      "data/论语.json": "5b17f5cbbd804e08c294883c2853c316f64f7be1dbe102f464fe71d2cb808184",
+      "data/诗经.json": "285845ce2b4534a66a0bcd13fcb3a71e149842d6c7f11563f7a3400dedb09aa3",
+      "scripts/build_index.py": "7d0d42ea961342fea8688fbb9e5171f1ef62e61ef1a5c18f726c4c922281c30d",
+      "src/pipiname/__init__.py": "6686694a3bf70d3105825665731fdea92e51853e3ef344a2db0999d56dde119d",
+      "src/pipiname/data/chaizi-ft.dat": "2b91c998e96b5375e6a7caf4b6903fa7e73ea355cf8b7dcabe09079b89135c4d",
+      "src/pipiname/data/stoke.dat": "4fe2622897190db05ffc568f116fad8fe2f08c9a28f178111487c8c3c14a1fe6",
+      "src/pipiname/models.py": "d2c6f1074e1f87dbaab6309d2d1830811b1bc741f106a8928a402dc2e7ce0132",
+      "src/pipiname/stroke.py": "0b64a077874329378242783d669d684ff9771630983597ad78323880bc5fe458",
+      "src/pipiname/text.py": "17a7f4444c0d77658fe8b2b49d27340f8735a272fde14ea877a7fd30c8812524",
+      "src/pipiname/wuge.py": "8025af4f1b9f1b06c978f97240b6dec3c6bfb03fcb84a6a5f9daea65921ad7cc"
+    }
+  },
+  "mingyu": {
+    "repo": "Brhiza/mingyu",
+    "commit": "286ce222436d3f1986bb8705532a1efa275e97ff",
+    "files": {
+      "LICENSE": "564ce88bb4b429af546cbb523065957ba92482cf8ee270052218dec135e6e0b5",
+      "mingyu.mjs": "60a1011ddec0c695db7e32a1cc3f45f57bc08b9c50e8b66722f787d790162108"
+    }
+  }
+}

@@ -29,6 +29,36 @@
           "required": true
         },
         {
+          "key": "nameSource",
+          "label": "候选取字范围",
+          "type": "select",
+          "required": false,
+          "visibleWhen": {
+            "key": "mode",
+            "value": "create"
+          },
+          "defaultValue": "all",
+          "options": [
+            {
+              "value": "all",
+              "label": "全部经典"
+            },
+            {
+              "value": "shijing",
+              "label": "诗经"
+            },
+            {
+              "value": "chuci",
+              "label": "楚辞"
+            },
+            {
+              "value": "lunyu",
+              "label": "论语"
+            }
+          ],
+          "helpText": "单姓或复姓未填写候选时，生成双字名并列出原句。"
+        },
+        {
           "key": "name",
           "label": "完整名字或候选名字",
           "type": "text",
@@ -250,7 +280,7 @@
             },
             {
               "value": "flying",
-              "label": "玄空下卦"
+              "label": "玄空飞星与八宅"
             }
           ]
         },
@@ -287,7 +317,55 @@
             "key": "spatialMode",
             "value": "flying"
           },
-          "helpText": "正北 0°、正东 90°；填写向而非坐。兼向和边界将要求专业复核。"
+          "helpText": "向度以正北 0°、正东 90° 计，接近山界请复测。"
+        },
+        {
+          "key": "flyingMethod",
+          "label": "飞星排法",
+          "type": "select",
+          "required": false,
+          "visibleWhen": {
+            "key": "spatialMode",
+            "value": "flying"
+          },
+          "defaultValue": "standard",
+          "options": [
+            {
+              "value": "standard",
+              "label": "下卦（偏离中线小于 4.5°）"
+            },
+            {
+              "value": "substitute",
+              "label": "兼向替卦（偏离中线 3° 至 6°，不含端点）"
+            }
+          ]
+        },
+        {
+          "key": "flightYear",
+          "label": "流年（立春分年，选填）",
+          "type": "number",
+          "required": false,
+          "visibleWhen": {
+            "key": "spatialMode",
+            "value": "flying"
+          },
+          "min": 1900,
+          "max": 2100,
+          "validation": "integer"
+        },
+        {
+          "key": "flightMonth",
+          "label": "节气月（寅月为 1，选填）",
+          "type": "number",
+          "required": false,
+          "visibleWhen": {
+            "key": "spatialMode",
+            "value": "flying"
+          },
+          "min": 1,
+          "max": 12,
+          "validation": "integer",
+          "helpText": "先填流年。立春起为寅月，依次至丑月。"
         }
       ]
     },
@@ -424,6 +502,10 @@
             {
               "value": "weekdays",
               "label": "仅星期一至五"
+            },
+            {
+              "value": "workdays_cn",
+              "label": "中国大陆工作日（含调休，2026–2027）"
             }
           ],
           "defaultValue": "all"
