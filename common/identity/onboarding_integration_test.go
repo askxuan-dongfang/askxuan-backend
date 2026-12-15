@@ -174,8 +174,21 @@ func TestDualTrackOnboardingIntegration(t *testing.T) {
 	if e = s.InviteManagedMaster(ctx, temple, "other-temple", managedCode, prefix+"i@example.test", prefix+"i"); e == nil {
 		t.Fatal("cross-temple invite")
 	}
-	if e = s.InviteManagedMaster(ctx, temple, ta.EntityCode, managedCode, prefix+"i@example.test", prefix+"i"); e != nil {
-		t.Fatal(e)
+	// Both requests are eligible and use different email addresses. There
+	// must still be exactly one successful assignment and no orphan account.
+	results := make(chan error, 2)
+	for _, suffix := range []string{"i", "j"} {
+		go func(name string) {
+			results <- s.InviteManagedMaster(ctx, temple, ta.EntityCode, managedCode, name+"@example.test", name)
+		}(prefix + suffix)
+	}
+	first, second := <-results, <-results
+	if (first == nil) == (second == nil) {
+		t.Fatalf("expected one assignment, got %v and %v", first, second)
+	}
+	var bound int
+	if err := db.QueryRowCtx(ctx, &bound, "SELECT COUNT(*) FROM admin_account WHERE master_id=?", managedCode); err != nil || bound != 1 {
+		t.Fatalf("managed accounts=%d, error=%v", bound, err)
 	}
 	invs, e := s.ManagedInvitations(ctx, ta.EntityCode)
 	if e != nil || len(invs) != 1 {

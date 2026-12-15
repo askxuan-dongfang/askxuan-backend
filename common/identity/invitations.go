@@ -50,7 +50,12 @@ func (s *Accounts) InviteManagedMaster(ctx context.Context, actor int64, temple,
 	}
 	return s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 		var name string
-		if e := tx.QueryRowCtx(ctx, &name, `SELECT m.dharma_name FROM askxuan_master.master m JOIN askxuan_temple.temple t ON t.code=m.temple_code WHERE m.code=? AND m.temple_code=? AND m.manage_by='temple' AND m.auth_status='已认证' AND m.platform_status='normal' AND t.status IN ('正常','推荐') FOR UPDATE`, master, temple); e != nil {
+		// Keep ownership and eligibility stable until commit. The invitation's
+		// unique master_code prevents two accounts from claiming the same master.
+		if e := tx.QueryRowCtx(ctx, &name, `SELECT m.dharma_name FROM askxuan_master.master m JOIN askxuan_temple.temple t ON t.code=m.temple_code WHERE m.code=? AND m.temple_code=? AND m.manage_by='temple' AND m.auth_status='已认证' AND m.platform_status='normal' AND t.status IN ('正常','推荐') FOR SHARE`, master, temple); e != nil {
+			if e != sqlx.ErrNotFound {
+				return fmt.Errorf("暂时无法核对大师归属，请稍后重试")
+			}
 			return fmt.Errorf("仅可为本寺已认证的纳管大师分配账号")
 		}
 		var n int64
