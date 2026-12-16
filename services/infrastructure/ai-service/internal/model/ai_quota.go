@@ -29,7 +29,7 @@ func QuotaRejection(err error) bool {
 type QuotaPolicy struct {
 	Revision       int64   `json:"revision" db:"revision"`
 	FreeDaily      int     `json:"freeDaily" db:"free_daily"`
-	MemberDaily    int     `json:"memberDaily" db:"member_daily"`
+	PointPrice     int     `json:"pointPrice" db:"point_price"`
 	ReportGift     int     `json:"reportGift" db:"report_gift"`
 	ChatMinute     int     `json:"chatMinute" db:"chat_minute"`
 	ChartMinute    int     `json:"chartMinute" db:"chart_minute"`
@@ -41,13 +41,13 @@ type QuotaPolicy struct {
 }
 
 func (p QuotaPolicy) Valid() bool {
-	return p.Revision > 0 && p.FreeDaily >= 0 && p.MemberDaily >= p.FreeDaily && p.MemberDaily <= 10000 &&
+	return p.Revision > 0 && p.FreeDaily >= 0 && p.FreeDaily <= 10000 && p.PointPrice >= 0 && p.PointPrice <= 10000 &&
 		p.ReportGift >= 0 && p.ReportGift <= 1000 && p.ChatMinute >= 1 && p.ChatMinute <= 600 && p.ChartMinute >= 1 && p.ChartMinute <= 600 &&
 		p.BudgetCents >= 0 && p.BudgetCents <= 100000000 && p.WarningPercent >= 1 && p.WarningPercent <= 99 &&
 		p.InputRate >= 0.0001 && p.InputRate <= 100000 && p.OutputRate >= 0.0001 && p.OutputRate <= 100000
 }
 
-const quotaColumns = "revision,free_daily,member_daily,report_gift,chat_minute,chart_minute,budget_cents,warning_percent,scope_filter,input_rate,output_rate"
+const quotaColumns = "revision,free_daily,point_price,report_gift,chat_minute,chart_minute,budget_cents,warning_percent,scope_filter,input_rate,output_rate"
 
 func ReadQuotaPolicy(ctx context.Context, db sqlx.Session) (p QuotaPolicy, err error) {
 	err = db.QueryRowCtx(ctx, &p, "SELECT "+quotaColumns+" FROM ai_quota_policy WHERE id=1")
@@ -61,7 +61,7 @@ func SaveQuotaPolicy(ctx context.Context, db sqlx.Session, p QuotaPolicy, actor 
 	if !p.Valid() {
 		return errors.New("invalid quota policy")
 	}
-	res, err := db.ExecCtx(ctx, `UPDATE ai_quota_policy SET revision=revision+1,free_daily=?,member_daily=?,report_gift=?,chat_minute=?,chart_minute=?,budget_cents=?,warning_percent=?,scope_filter=?,input_rate=?,output_rate=?,updated_by=? WHERE id=1 AND revision=?`, p.FreeDaily, p.MemberDaily, p.ReportGift, p.ChatMinute, p.ChartMinute, p.BudgetCents, p.WarningPercent, p.ScopeFilter, p.InputRate, p.OutputRate, actor, p.Revision)
+	res, err := db.ExecCtx(ctx, `UPDATE ai_quota_policy SET revision=revision+1,free_daily=?,point_price=?,report_gift=?,chat_minute=?,chart_minute=?,budget_cents=?,warning_percent=?,scope_filter=?,input_rate=?,output_rate=?,updated_by=? WHERE id=1 AND revision=?`, p.FreeDaily, p.PointPrice, p.ReportGift, p.ChatMinute, p.ChartMinute, p.BudgetCents, p.WarningPercent, p.ScopeFilter, p.InputRate, p.OutputRate, actor, p.Revision)
 	if err != nil {
 		return err
 	}
@@ -82,17 +82,10 @@ func QuotaDay(at time.Time) (int, time.Time) {
 
 func (p QuotaPolicy) Paused(cost int64) bool { return p.BudgetCents > 0 && cost >= p.BudgetCents*10000 }
 
-func (p QuotaPolicy) Daily(member bool) int {
-	if member {
-		return p.MemberDaily
-	}
-	return p.FreeDaily
-}
-
-func MemberUntil(ctx context.Context, db sqlx.Session, user string) (int64, error) {
-	var until int64
-	err := db.QueryRowCtx(ctx, &until, "SELECT COALESCE(MAX(expires_at),0) FROM ai_quota_member WHERE user_id=?", user)
-	return until, err
+func PointCredits(ctx context.Context, db sqlx.Session, user string) (int64, error) {
+	var credits int64
+	err := db.QueryRowCtx(ctx, &credits, "SELECT COUNT(*) FROM ai_question_credit WHERE user_id=? AND message_id IS NULL", user)
+	return credits, err
 }
 
 func SpendToday(ctx context.Context, db sqlx.Session, key int) (int64, error) {
@@ -117,7 +110,7 @@ var reportEpoch = time.Date(2000, 1, 1, 0, 0, 0, 0, quotaZone)
 
 // Called inside the session transaction, including retry state transitions.
 // A lost insert or a rejected retry therefore cannot debit the customer.
-func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID int64, question string, now time.Time) error {
+func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID, messageID int64, question string, now time.Time) error {
 	p, err := ReadQuotaPolicy(ctx, tx)
 	if err != nil {
 		return err
@@ -136,27 +129,32 @@ func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID int6
 			return err
 		}
 	}
-	until, err := MemberUntil(ctx, tx, user)
-	if err != nil {
-		return err
-	}
-	member := until > now.Unix()
 	key, start := QuotaDay(now)
-	if !member && p.BudgetCents > 0 {
+	blocked := ErrChatDay
+	if p.BudgetCents > 0 {
 		cost, e := SpendToday(ctx, tx, key)
 		if e != nil {
 			return e
 		}
 		if p.Paused(cost) {
-			return ErrBudgetPaused
+			blocked = ErrBudgetPaused
 		}
 	}
-	limit := p.Daily(member)
-	if limit == 0 {
-		return ErrChatDay
+	if blocked == ErrChatDay && p.FreeDaily > 0 {
+		err = acquireBucket(ctx, tx, user, "ask_day", start, p.FreeDaily)
+		if !errors.Is(err, ErrQuotaExceeded) {
+			return err
+		}
 	}
-	if err = acquireBucket(ctx, tx, user, "ask_day", start, limit); errors.Is(err, ErrQuotaExceeded) {
-		return ErrChatDay
+	// A credit is bound only to an accepted assistant message. A single
+	// conditional update cannot let concurrent sessions spend the same one.
+	result, err := tx.ExecCtx(ctx, `UPDATE ai_question_credit SET message_id=?,used_at=CURRENT_TIMESTAMP WHERE user_id=? AND message_id IS NULL ORDER BY id LIMIT 1`, messageID, user)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return blocked
 	}
 	return err
 }

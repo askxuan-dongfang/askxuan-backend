@@ -27,7 +27,6 @@ type QuotaView struct {
 	Users   []UsageLine             `json:"users"`
 	Models  []UsageLine             `json:"models"`
 	UserID  string                  `json:"userId,omitempty"`
-	Expires int64                   `json:"expiresAt,omitempty"`
 	Balance *types.UsageSummaryResp `json:"balance,omitempty"`
 }
 
@@ -36,7 +35,7 @@ func chatSummary(ctx context.Context, db sqlx.Session, user string, reportID int
 	if err != nil {
 		return nil, err
 	}
-	until, err := model.MemberUntil(ctx, db, user)
+	credits, err := model.PointCredits(ctx, db, user)
 	if err != nil {
 		return nil, err
 	}
@@ -52,11 +51,10 @@ func chatSummary(ctx context.Context, db sqlx.Session, user string, reportID int
 	if err = db.QueryRowCtx(ctx, &spent, "SELECT COALESCE(SUM(prompt_tokens+completion_tokens),0) tokens,COALESCE(SUM(cost_micros),0) cost FROM ai_quota_spend WHERE day_key=? AND user_id=?", key, user); err != nil {
 		return nil, err
 	}
-	member := until > now.Unix()
-	result := &types.UsageSummaryResp{Member: member, MinuteRequests: counts.MinuteRequests, MinuteLimit: policy.ChatMinute,
-		DailyRequests: counts.DailyRequests, DailyLimit: policy.Daily(member), DailyTokens: spent.Tokens, DailyCostMicros: spent.Cost,
+	result := &types.UsageSummaryResp{PointCredits: credits, PointPrice: policy.PointPrice, MinuteRequests: counts.MinuteRequests, MinuteLimit: policy.ChatMinute,
+		DailyRequests: counts.DailyRequests, DailyLimit: policy.FreeDaily, DailyTokens: spent.Tokens, DailyCostMicros: spent.Cost,
 		ResetAt: day.AddDate(0, 0, 1).Unix()}
-	if !member && policy.BudgetCents > 0 {
+	if policy.BudgetCents > 0 {
 		cost, e := model.SpendToday(ctx, db, key)
 		if e != nil {
 			return nil, e
@@ -92,10 +90,6 @@ func AdminQuota(ctx context.Context, db sqlx.Session, user string, at time.Time)
 	if user != "" {
 		filter = " AND user_id=?"
 		args = append(args, user)
-		v.Expires, err = model.MemberUntil(ctx, db, user)
-		if err != nil {
-			return v, err
-		}
 		v.Balance, err = chatSummary(ctx, db, user, 0, at)
 		if err != nil {
 			return v, err

@@ -12,6 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"io"
 	"net/http"
 	"strconv"
 )
@@ -33,7 +34,7 @@ func registerPoints(server *rest.Server, svcCtx *svc.ServiceContext) {
 		if isAdmin {
 			operations = append(operations, struct{ method, path, action string }{"POST", "/products", "save"}, struct{ method, path, action string }{"PUT", "/products/:id", "save"}, struct{ method, path, action string }{"POST", "/orders/:id/ship", "ship"}, struct{ method, path, action string }{"GET", "/report", "report"})
 		} else {
-			operations = append(operations, struct{ method, path, action string }{"GET", "", "account"}, struct{ method, path, action string }{"GET", "/ledger", "ledger"}, struct{ method, path, action string }{"POST", "/orders", "redeem"}, struct{ method, path, action string }{"POST", "/orders/:id/complete", "complete"})
+			operations = append(operations, struct{ method, path, action string }{"POST", "/ai-questions", "redeem-question"}, struct{ method, path, action string }{"GET", "", "account"}, struct{ method, path, action string }{"GET", "/ledger", "ledger"}, struct{ method, path, action string }{"POST", "/orders", "redeem"}, struct{ method, path, action string }{"POST", "/orders/:id/complete", "complete"})
 		}
 		for _, op := range operations {
 			handler := pointsHandler(store, isAdmin, op.action)
@@ -78,6 +79,15 @@ func pointsHandler(store points.Store, admin bool, action string) http.HandlerFu
 			return p.ID, nil
 		}
 		switch action {
+		case "redeem-question":
+			var req points.QuestionRequest
+			body := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+			body.DisallowUnknownFields()
+			if body.Decode(&req) != nil || body.Decode(new(any)) != io.EOF {
+				err = points.ErrInvalid
+				break
+			}
+			data, err = store.RedeemQuestion(r.Context(), user, req)
 		case "account":
 			data, err = store.Account(r.Context(), user)
 		case "ledger":
@@ -157,7 +167,7 @@ func pointsHandler(store points.Store, admin bool, action string) http.HandlerFu
 			switch {
 			case errors.Is(err, catalogtranslation.ErrCheckoutRevision):
 				common.JsonError(w, err)
-			case errors.Is(err, points.ErrBalance), errors.Is(err, points.ErrConflict), errors.Is(err, points.ErrInvalid):
+			case errors.Is(err, points.ErrQuestionPrice), errors.Is(err, points.ErrBalance), errors.Is(err, points.ErrConflict), errors.Is(err, points.ErrInvalid):
 				common.JsonError(w, common.NewBizError(common.ErrParam.Code, err.Error()))
 			case errors.Is(err, sqlx.ErrNotFound):
 				common.JsonError(w, common.NewBizError(common.ErrParam.Code, "记录不存在"))

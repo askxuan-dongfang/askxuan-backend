@@ -13,23 +13,20 @@ import (
 func TestQuotaAdministration(t *testing.T) {
 	for _, tc := range []struct {
 		kind, role, user, body string
-		member                 bool
 		code                   int
 	}{
-		{"user", "platform_super", "42", `{"days":30}`, true, common.ErrRoleForbidden.Code},
-		{"admin", "shop_admin", "42", `{"days":30}`, true, common.ErrRoleForbidden.Code},
-		{"admin", "platform_super", "-1", `{"days":30}`, true, common.ErrParamInvalid.Code},
-		{"admin", "platform_super", "42", `{}`, true, common.ErrParamInvalid.Code},
-		{"admin", "platform_super", "42", `{"days":-1}`, true, common.ErrParamInvalid.Code},
-		{"admin", "platform_super", "42", `{"days":2,"userId":12}`, true, common.ErrParamInvalid.Code},
-		{"admin", "platform_super", "", `{"revision":1,"budgetCents":-1}`, false, common.ErrParamInvalid.Code},
+		{"user", "platform_super", "42", `{"freeDaily":5}`, common.ErrRoleForbidden.Code},
+		{"admin", "shop_admin", "42", `{"freeDaily":5}`, common.ErrRoleForbidden.Code},
+		{"admin", "platform_super", "-1", `{"freeDaily":5}`, common.ErrParamInvalid.Code},
+		{"admin", "platform_super", "42", `{}`, common.ErrParamInvalid.Code},
+		{"admin", "platform_super", "", `{"revision":1,"budgetCents":-1}`, common.ErrParamInvalid.Code},
 	} {
 		req := httptest.NewRequest("PUT", "/api/v1/ai/admin/quota?userId="+tc.user, strings.NewReader(tc.body))
 		req.Header.Set("X-User-Id", "1")
 		req.Header.Set("X-User-Type", tc.kind)
 		req.Header.Set("X-User-Roles", tc.role)
 		out := httptest.NewRecorder()
-		quotaHandler(&svc.ServiceContext{}, tc.member)(out, req)
+		quotaHandler(&svc.ServiceContext{})(out, req)
 		var response struct {
 			Code int `json:"code"`
 		}
