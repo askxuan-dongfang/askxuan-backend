@@ -82,3 +82,41 @@ func TestCalculationDetailsReuseConfirmedFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestNatalPalaceLinksInDisplayOrder(t *testing.T) {
+	// Same non-circular display order as the synthetic report that failed review.
+	order := []int{4, 3, 2, 1, 0, 11, 10, 8, 7, 6, 5, 9}
+	names := []string{"命宫", "兄弟", "夫妻", "子女", "财帛", "疾厄", "迁移", "官禄", "田宅", "福德", "父母", "仆役"}
+	rows := make([]any, 0, len(order))
+	for i, index := range order {
+		rows = append(rows, map[string]any{"宫位": names[i], "宫位索引": float64(index)})
+	}
+	chart := map[string]any{"十二宫位": rows}
+	links, e := natalPalaceLinks(chart)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for name, want := range map[string]palaceLinks{
+		"命宫": {"迁移", [2]string{"官禄", "财帛"}},
+		"官禄": {"夫妻", [2]string{"财帛", "命宫"}},
+		"迁移": {"命宫", [2]string{"夫妻", "福德"}},
+		"福德": {"财帛", [2]string{"迁移", "夫妻"}},
+		"疾厄": {"父母", [2]string{"兄弟", "田宅"}},
+	} {
+		if links[name] != want {
+			t.Errorf("%s got %+v want %+v", name, links[name], want)
+		}
+	}
+	for name, link := range links {
+		trines := links[link.Trines[0]].Trines
+		if links[link.Opposite].Opposite != name || !slices.Contains(trines[:], name) {
+			t.Error(name)
+		}
+	}
+	for _, invalid := range []any{4.0, 12.0, -1.0, 1.5, nil} {
+		rows[11].(map[string]any)["宫位索引"] = invalid
+		if _, err := natalPalaceLinks(chart); err == nil {
+			t.Fatal("accepted invalid natal index", invalid)
+		}
+	}
+}

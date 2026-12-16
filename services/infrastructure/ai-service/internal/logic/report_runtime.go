@@ -270,6 +270,13 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		}
 		var data any = result
 		if structured := reportdoc.Structured(result); structured != nil {
+			if overview && code == "ziwei" {
+				links, err := natalPalaceLinks(structured)
+				if err != nil {
+					return err
+				}
+				structured["本命逐宫关系"] = links
+			}
 			data = structured
 			if (overview || analysis) && agent.IsTopicTool(code) {
 				// The transport version stays in the private evidence only. It has

@@ -20,6 +20,38 @@ type computedChart struct {
 	args, data map[string]any
 }
 
+// TaiBu returns palaces in reading order, not branch order. Match its
+// computeSanFangSiZheng offsets against the natal index, never a slice position.
+type palaceLinks struct {
+	Opposite string    `json:"对宫"`
+	Trines   [2]string `json:"三合宫"`
+}
+
+func natalPalaceLinks(chart map[string]any) (map[string]palaceLinks, error) {
+	rows, _ := chart["十二宫位"].([]any)
+	var positions [12]string
+	if len(rows) != len(positions) {
+		return nil, errors.New("紫微本命十二宫资料不完整")
+	}
+	for _, row := range rows {
+		palace, _ := row.(map[string]any)
+		index, ok := palace["宫位索引"].(float64)
+		name, _ := palace["宫位"].(string)
+		if !ok || index < 0 || index >= 12 || index != float64(int(index)) || name == "" || positions[int(index)] != "" {
+			return nil, errors.New("紫微本命宫位索引无效或重复")
+		}
+		positions[int(index)] = name
+	}
+	links := make(map[string]palaceLinks, len(positions))
+	for i, name := range positions {
+		links[name] = palaceLinks{Opposite: positions[(i+6)%12], Trines: [2]string{positions[(i+4)%12], positions[(i+8)%12]}}
+	}
+	if len(links) != 12 {
+		return nil, errors.New("紫微本命宫位名称重复")
+	}
+	return links, nil
+}
+
 func (m *reportMCP) details(ctx context.Context, r *Report, charts []computedChart, facts map[string]any) ([]map[string]any, error) {
 	if len(charts) == 0 {
 		return nil, nil
