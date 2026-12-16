@@ -32,7 +32,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 			next(w, r)
 		})
 		return func(w http.ResponseWriter, r *http.Request) {
-			for _, prefix := range []string{"/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan", "/api/v1/ai/charts", "/api/v1/ai/memory"} {
+			for _, prefix := range []string{"/api/v1/ai/garden", "/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan", "/api/v1/ai/charts", "/api/v1/ai/memory"} {
 				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
 					verified(w, r)
 					return
@@ -56,6 +56,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/api/v1/ai/capabilities", Handler: capabilitiesHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/platform-capabilities", Handler: platformCapabilitiesHandler(svcCtx)},
+		{Method: http.MethodPost, Path: "/api/v1/ai/garden/reply", Handler: gardenReplyHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/models", Handler: modelListHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/ai/skills", Handler: skillListHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/api/v1/ai/sessions", Handler: sessionCreateHandler(svcCtx)},
@@ -355,7 +356,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 
 func resolveUserID(r *http.Request, requested string) (string, error) {
 	// Customer-owned AI data must not collide with administrator/master numeric IDs.
-	for _, base := range []string{"/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
+	for _, base := range []string{"/api/v1/ai/garden", "/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
 		if (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) && r.Header.Get("X-User-Type") != "user" {
 			return "", common.ErrRoleForbidden
 		}
