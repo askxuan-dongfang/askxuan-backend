@@ -44,6 +44,51 @@ func testWorkspaceLive(t *testing.T, s *svc.ServiceContext) {
 	must(e)
 	var forms map[string]map[string]any
 	must(json.Unmarshal(raw, &forms))
+	if os.Getenv("WX_PLATES_ONLY") == "yes" {
+		for _, code := range []string{"xiaoliuren", "daliuren", "meihua", "tarot", "liuyao"} {
+			req := ChartRequest{Skill: code, RequestKey: uuid.NewString(), Inputs: forms[code]}
+			if code == "liuyao" {
+				req.Tosses = []int{3, 0, 1, 3, 1, 1}
+				req.Inputs = map[string]any{"timeBasis": "beijing", "yongShenTarget": "all"}
+			}
+			chart, e := ChartSave(ctx, s, owner, req)
+			must(e)
+			same, e := ChartSave(ctx, s, owner, req)
+			must(e)
+			first, _ := json.Marshal(chart.Blocks)
+			repeat, _ := json.Marshal(same.Blocks)
+			if chart.ID != same.ID || string(first) != string(repeat) || len(chart.Blocks) == 0 {
+				t.Fatal("changed saved plate", code)
+			}
+			if _, e := ChartGet(ctx, s, owner+"-private", chart.ID); e == nil {
+				t.Fatal("foreign chart access")
+			}
+			switch code {
+			case "liuyao":
+				if !strings.Contains(string(first), "风山渐") || !strings.Contains(string(first), "巽为风") || !strings.Contains(string(first), "六次投币") {
+					t.Fatal("cast did not match supplied coins")
+				}
+			case "xiaoliuren":
+				if !strings.Contains(string(first), "诗诀") {
+					t.Fatal("no result detail")
+				}
+			case "daliuren":
+				if !strings.Contains(string(first), "三传") || !strings.Contains(string(first), "月将") {
+					t.Fatal("no transmission or general")
+				}
+			case "meihua":
+				if !strings.Contains(string(first), "体用关系") {
+					t.Fatal("missing trigrams")
+				}
+			}
+			if dir := os.Getenv("WX_SYNTHETIC_OUT"); dir != "" {
+				must(os.WriteFile(dir+"/"+code+".json", first, 0600))
+			}
+			must(ChartRemove(ctx, s, owner, chart.ID))
+			t.Logf("PLATE %s blocks=%d stable=true isolated=true", code, len(chart.Blocks))
+		}
+		return
+	}
 	var pair []int64
 	if os.Getenv("WX_MEMORY_ONLY") != "yes" {
 		for i, code := range []string{"bazi", "ziwei", "qimen", "liuyao", "tarot", "meihua", "daliuren", "xiaoliuren", "taiyi", "astrology", "almanac", "naming", "fengshui", "date_select", "fortune"} {

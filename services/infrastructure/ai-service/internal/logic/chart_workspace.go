@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 )
 
 type ChartRequest struct {
+	Tosses     []int          `json:"tosses,omitempty"`
 	Skill      string         `json:"skill"`
 	Title      string         `json:"title"`
 	Inputs     map[string]any `json:"inputs"`
@@ -136,6 +138,16 @@ func ChartSave(ctx context.Context, s *svc.ServiceContext, user string, req Char
 		if e != nil || !cfg.Enabled || cfg.Tool != req.Skill {
 			return Chart{}, common.ErrForbidden
 		}
+		var receipt reportdoc.Block
+		if req.Tosses != nil {
+			if sk.Code != "liuyao" {
+				return Chart{}, common.ErrParamInvalid
+			}
+			req.Inputs, receipt, e = coinCast(req.Tosses, req.Inputs)
+			if e != nil {
+				return Chart{}, e
+			}
+		}
 		fields, e := s.Guard.Validate(agent.GuidedInputSchema(sk.Code, sk.InputSchema), agent.OverviewTask, req.Inputs)
 		if e != nil {
 			return Chart{}, common.ErrParamInvalid
@@ -164,6 +176,9 @@ func ChartSave(ctx context.Context, s *svc.ServiceContext, user string, req Char
 			if _, e = m.details(ctx, &Report{SkillCode: sk.Code}, []computedChart{c}, req.Inputs); e != nil {
 				return Chart{}, common.NewBizError(50301, "主盘和详查未通过核对，请稍后重试")
 			}
+		}
+		if req.Tosses != nil {
+			m.doc.Blocks = append(m.doc.Blocks, receipt)
 		}
 		title, skill, blocks = sk.Name, sk.Code, m.doc.Blocks
 	}
@@ -218,4 +233,42 @@ func attachCharts(ctx context.Context, s *svc.ServiceContext, user, raw string, 
 	fields["_chartIds"] = ids
 	b, err := json.Marshal(fields)
 	return string(b), err
+}
+
+// Each low bit is one coin, 0 means 字 (2), 1 means 背 (3). The existing
+// select-mode MCP accepts the six lines in bottom-to-top order.
+func coinCast(throws []int, fields map[string]any) (map[string]any, reportdoc.Block, error) {
+	var block reportdoc.Block
+	if len(throws) != 6 {
+		return nil, block, common.ErrParamInvalid
+	}
+	block = reportdoc.Block{Kind: "table", Title: "六次投币", Source: "liuyao", Columns: []string{"爻位", "三枚铜钱", "合计", "爻象"}}
+	var original, changed strings.Builder
+	for i, mask := range throws {
+		if mask < 0 || mask > 7 {
+			return nil, reportdoc.Block{}, common.ErrParamInvalid
+		}
+		value := 6 + bits.OnesCount(uint(mask))
+		line := byte('0' + value%2)
+		original.WriteByte(line)
+		if value == 6 || value == 9 {
+			line ^= 1
+		}
+		changed.WriteByte(line)
+		faces := make([]string, 3)
+		for j := range faces {
+			faces[j] = []string{"字", "背"}[(mask>>j)&1]
+		}
+		block.Rows = append(block.Rows, []string{[]string{"初爻", "二爻", "三爻", "四爻", "五爻", "上爻"}[i], strings.Join(faces, " · "), fmt.Sprint(value), []string{"老阴", "少阳", "少阴", "老阳"}[value-6]})
+	}
+	args := map[string]any{"method": "select", "hexagramName": original.String()}
+	for _, key := range []string{"yongShenTarget", "timeBasis", "location"} {
+		if v, ok := fields[key]; ok {
+			args[key] = v
+		}
+	}
+	if changed.String() != original.String() {
+		args["changedHexagramName"] = changed.String()
+	}
+	return args, block, nil
 }
