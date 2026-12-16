@@ -17,11 +17,11 @@ import (
 
 func registerAgentOperations(server *rest.Server, s *svc.ServiceContext) {
 	for _, op := range []struct{ method, path, action string }{
-		{"GET", "", "workspace"}, {"PUT", "", "save"}, {"POST", "/publish", "publish"}, {"POST", "/rollback", "rollback"},
+		{"GET", "", "workspace"}, {"PUT", "", "save"}, {"POST", "/rollback", "rollback"},
 		{"GET", "/debug", "debug-list"}, {"POST", "/debug", "debug-start"}, {"GET", "/debug/:id", "debug-get"}, {"POST", "/debug/:id/resume", "debug-resume"}, {"POST", "/debug/:id/cancel", "debug-cancel"},
 		{"GET", "/runs", "runs"}, {"GET", "/runs/:id/tools", "tools"},
 		{"GET", "/versions/:id", "version-get"},
-		{"POST", "/rollout", "rollout"}, {"GET", "/evaluations", "evaluation-list"}, {"POST", "/evaluations", "evaluation-start"}, {"GET", "/evaluations/:id", "evaluation-get"},
+		{"GET", "/evaluations", "evaluation-list"}, {"POST", "/evaluations", "evaluation-start"}, {"GET", "/evaluations/:id", "evaluation-get"},
 	} {
 		server.AddRoute(rest.Route{Method: op.method, Path: "/api/v1/ai/admin/agent" + op.path, Handler: agentOperationsHandler(s, op.action)})
 	}
@@ -87,16 +87,6 @@ func agentOperationsHandler(s *svc.ServiceContext, action string) http.HandlerFu
 			}
 		}
 		switch action {
-		case "rollout":
-			var req struct {
-				Revision   int64  `json:"revision"`
-				Percentage int    `json:"percentage"`
-				Note       string `json:"note"`
-			}
-			if !read(&req) {
-				return
-			}
-			finish(nil, m.SetRollout(r.Context(), req.Revision, req.Percentage, actor, req.Note))
 		case "evaluation-start":
 			var req struct {
 				Revision int64 `json:"revision"`
@@ -144,16 +134,6 @@ func agentOperationsHandler(s *svc.ServiceContext, action string) http.HandlerFu
 				return
 			}
 			finish(nil, m.Save(r.Context(), req.Revision, req.Config, actor))
-		case "publish":
-			var req struct {
-				Revision int64  `json:"revision"`
-				Note     string `json:"note"`
-			}
-			if !read(&req) {
-				return
-			}
-			v, err := m.Publish(r.Context(), req.Revision, actor, req.Note)
-			finish(map[string]any{"version": v}, err)
 		case "rollback":
 			var req struct {
 				Revision int64  `json:"revision"`

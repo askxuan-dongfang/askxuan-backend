@@ -32,13 +32,34 @@ func affected(res sql.Result, err error) error {
 }
 func (r *SQLRepository) Save(ctx context.Context, revision int64, definition, actor string) error {
 	return r.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		// Lock the editable row before writing history. A conflict or an
+		// audit failure leaves both the editor and live requests unchanged.
 		if err := affected(tx.ExecCtx(ctx, `UPDATE ai_agent_workspace SET draft_json=?,revision=revision+1 WHERE id=1 AND revision=?`, definition, revision)); err != nil {
 			return err
 		}
-		_, err := tx.ExecCtx(ctx, `INSERT INTO ai_agent_audit(action,actor,note) VALUES('save',?,'保存草稿')`, actor)
-		return err
+		result, err := tx.ExecCtx(ctx, `INSERT INTO ai_agent_version(definition_json,actor,note) VALUES(?,?,'保存配置')`, definition, actor)
+		if err != nil {
+			return err
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if err = affected(tx.ExecCtx(ctx, `UPDATE ai_agent_workspace SET active_version=? WHERE id=1`, id)); err != nil {
+			return err
+		}
+		return applyAssistant(ctx, tx, id, "save", actor, "保存并生效")
 	})
 }
+
+func applyAssistant(ctx context.Context, tx sqlx.Session, id int64, action, actor, note string) error {
+	if err := affected(tx.ExecCtx(ctx, `UPDATE ai_agent_rollout SET version_id=?,stable_version=?,percentage=100,revision=revision+1 WHERE id=1`, id, id)); err != nil {
+		return err
+	}
+	_, err := tx.ExecCtx(ctx, `INSERT INTO ai_agent_audit(action,version_id,actor,note) VALUES(?,?,?,?)`, action, id, actor, note)
+	return err
+}
+
 func (r *SQLRepository) Tested(ctx context.Context, revision, providerRevision int64) (bool, error) {
 	return tested(ctx, r.DB, revision, providerRevision, r.RuntimeMode)
 }
@@ -51,77 +72,20 @@ func tested(ctx context.Context, tx sqlx.Session, revision, providerRevision int
 	err := tx.QueryRowCtx(ctx, &n, `SELECT COUNT(*) FROM ai_agent_evaluation WHERE revision=? AND provider_revision=? AND status='passed' AND create_time>DATE_SUB(NOW(),INTERVAL 1 DAY)`+engineFilter(mode), revision, providerRevision)
 	return n > 0, err
 }
-func (r *SQLRepository) Publish(ctx context.Context, revision, providerRevision int64, actor, note string) (int64, error) {
-	var id int64
-	err := r.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		var s State
-		if err := tx.QueryRowCtx(ctx, &s, `SELECT revision,COALESCE(draft_json,'') draft_json,active_version FROM ai_agent_workspace WHERE id=1 FOR UPDATE`); err != nil {
-			return err
-		}
-		if s.Revision != revision {
-			return ErrConflict
-		}
-		if s.Draft == "" {
-			return ErrUntested
-		}
-		ok, err := tested(ctx, tx, revision, providerRevision, r.RuntimeMode)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return ErrUntested
-		}
-		f, err := Decode(s.Draft)
-		if err != nil {
-			return err
-		}
-		if err = validateCases(f.Config.Evaluation, f.Config.Skills, true); err != nil {
-			return err
-		}
-		var approval struct {
-			ID   string `db:"id"`
-			Hash string `db:"suite_hash"`
-		}
-		if err = tx.QueryRowCtx(ctx, &approval, `SELECT id,suite_hash FROM ai_agent_evaluation WHERE revision=? AND provider_revision=? AND status='passed' AND create_time>DATE_SUB(NOW(),INTERVAL 1 DAY)`+engineFilter(r.RuntimeMode)+` ORDER BY create_time DESC LIMIT 1`, revision, providerRevision); err != nil {
-			return err
-		}
-		f.Approval = &EvaluationApproval{Engine: r.RuntimeMode, ID: approval.ID, ProviderRevision: providerRevision, SuiteHash: approval.Hash}
-		raw, _ := json.Marshal(f)
-		result, err := tx.ExecCtx(ctx, `INSERT INTO ai_agent_version(definition_json,actor,note) VALUES(?,?,?)`, string(raw), actor, note)
-		if err != nil {
-			return err
-		}
-		id, err = result.LastInsertId()
-		if err != nil {
-			return err
-		}
-		if err = affected(tx.ExecCtx(ctx, `UPDATE ai_agent_workspace SET active_version=?,revision=revision+1 WHERE id=1 AND revision=?`, id, revision)); err != nil {
-			return err
-		}
-		if err = affected(tx.ExecCtx(ctx, `UPDATE ai_agent_rollout SET stable_version=IF(percentage=100,version_id,stable_version),version_id=?,percentage=0,revision=revision+1 WHERE id=1`, id)); err != nil {
-			return err
-		}
-		_, err = tx.ExecCtx(ctx, `INSERT INTO ai_agent_audit(action,version_id,actor,note) VALUES('publish',?,?,?)`, id, actor, note)
-		return err
-	})
-	return id, err
-}
 func (r *SQLRepository) Rollback(ctx context.Context, revision, version int64, actor, note string) error {
 	return r.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		var definition any
 		if version > 0 {
-			var id int64
-			if err := tx.QueryRowCtx(ctx, &id, `SELECT id FROM ai_agent_version WHERE id=?`, version); err != nil {
+			var saved string
+			if err := tx.QueryRowCtx(ctx, &saved, `SELECT definition_json FROM ai_agent_version WHERE id=?`, version); err != nil {
 				return err
 			}
+			definition = saved
 		}
-		if err := affected(tx.ExecCtx(ctx, `UPDATE ai_agent_workspace SET active_version=?,revision=revision+1 WHERE id=1 AND revision=?`, version, revision)); err != nil {
+		if err := affected(tx.ExecCtx(ctx, `UPDATE ai_agent_workspace SET draft_json=?,active_version=?,revision=revision+1 WHERE id=1 AND revision=?`, definition, version, revision)); err != nil {
 			return err
 		}
-		if err := affected(tx.ExecCtx(ctx, `UPDATE ai_agent_rollout SET version_id=?,stable_version=?,percentage=100,revision=revision+1 WHERE id=1`, version, version)); err != nil {
-			return err
-		}
-		_, err := tx.ExecCtx(ctx, `INSERT INTO ai_agent_audit(action,version_id,actor,note) VALUES('rollback',?,?,?)`, version, actor, note)
-		return err
+		return applyAssistant(ctx, tx, version, "rollback", actor, note)
 	})
 }
 
