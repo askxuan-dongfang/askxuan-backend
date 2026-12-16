@@ -216,7 +216,8 @@ type UsageSummaryReq struct {
 }
 
 type UsageSummaryResp struct {
-	Member          bool  `json:"member"`
+	PointPrice      int   `json:"pointPrice"`
+	PointCredits    int64 `json:"pointCredits"`
 	ReportLimit     int   `json:"reportLimit"`
 	ReportUsed      int   `json:"reportUsed"`
 	FreePaused      bool  `json:"freePaused"`

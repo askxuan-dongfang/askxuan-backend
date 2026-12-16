@@ -2842,7 +2842,7 @@ CREATE TABLE IF NOT EXISTS askxuan_payment.growth_account_rule (user_id VARCHAR(
 -- Budget prices are internal RMB estimates per million tokens, not invoice rates.
 CREATE TABLE IF NOT EXISTS askxuan_ai.ai_quota_policy (
  id TINYINT PRIMARY KEY, revision BIGINT NOT NULL DEFAULT 1,
- free_daily INT NOT NULL DEFAULT 5, member_daily INT NOT NULL DEFAULT 30,
+ free_daily INT NOT NULL DEFAULT 5, point_price INT NOT NULL DEFAULT 1,
  report_gift INT NOT NULL DEFAULT 5, chat_minute INT NOT NULL DEFAULT 12,
  chart_minute INT NOT NULL DEFAULT 12, budget_cents BIGINT NOT NULL DEFAULT 0,
  warning_percent INT NOT NULL DEFAULT 80, scope_filter TINYINT NOT NULL DEFAULT 1,
@@ -2850,9 +2850,19 @@ CREATE TABLE IF NOT EXISTS askxuan_ai.ai_quota_policy (
  updated_by VARCHAR(64) NOT NULL DEFAULT '', updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 INSERT IGNORE INTO askxuan_ai.ai_quota_policy(id) VALUES(1);
-CREATE TABLE IF NOT EXISTS askxuan_ai.ai_quota_member (
- user_id VARCHAR(64) PRIMARY KEY, expires_at BIGINT NOT NULL, updated_by VARCHAR(64) NOT NULL,
- updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, KEY active_members(expires_at)
+CREATE TABLE IF NOT EXISTS askxuan_ai.ai_question_credit (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ user_id VARCHAR(64) NOT NULL,
+ request_key CHAR(36) NOT NULL,
+ reference_no VARCHAR(64) NOT NULL,
+ points INT NOT NULL,
+ message_id BIGINT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ used_at TIMESTAMP NULL,
+ UNIQUE KEY uq_redemption (user_id,request_key),
+ UNIQUE KEY uq_reference (reference_no),
+ UNIQUE KEY uq_message (message_id),
+ KEY available (user_id,message_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS askxuan_ai.ai_quota_spend (
  day_key INT NOT NULL, user_id VARCHAR(64) NOT NULL, purpose VARCHAR(16) NOT NULL, model VARCHAR(128) NOT NULL,

@@ -34,7 +34,7 @@ func Change(ctx context.Context, tx sqlx.Session, user, key, kind, ref string, d
 	if count > 0 {
 		return nil
 	}
-	if kind == "redeem" && balance+delta < 0 {
+	if (kind == "redeem" || kind == "ai_question") && balance+delta < 0 {
 		return ErrBalance
 	}
 	if _, err := tx.ExecCtx(ctx, `UPDATE points_account SET balance=balance+? WHERE user_id=?`, delta, user); err != nil {

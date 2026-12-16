@@ -12,7 +12,7 @@ import (
 )
 
 func expectPolicy(m sqlmock.Sqlmock) {
-	m.ExpectQuery("SELECT revision,free_daily").WillReturnRows(sqlmock.NewRows(strings.Split(quotaColumns, ",")).AddRow(1, 5, 30, 5, 12, 12, 0, 80, true, 1.0, 2.0))
+	m.ExpectQuery("SELECT revision,free_daily").WillReturnRows(sqlmock.NewRows(strings.Split(quotaColumns, ",")).AddRow(1, 5, 1, 5, 12, 12, 0, 80, true, 1.0, 2.0))
 }
 func expectBucket(m sqlmock.Sqlmock, user, kind string, n, limit int) {
 	m.ExpectExec("INSERT INTO ai_usage_counter").WithArgs(user, kind, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
@@ -27,8 +27,10 @@ func expectChatCharge(m sqlmock.Sqlmock, minute, day int) {
 	if minute >= 12 {
 		return
 	}
-	m.ExpectQuery("SELECT COALESCE.*expires_at").WillReturnRows(sqlmock.NewRows([]string{"expires_at"}).AddRow(0))
 	expectBucket(m, "42", "ask_day", day, 5)
+	if day >= 5 {
+		m.ExpectExec("UPDATE ai_question_credit SET").WithArgs(int64(99), "42").WillReturnResult(sqlmock.NewResult(0, 0))
+	}
 }
 func TestQuotaFlow(t *testing.T) {
 	for _, tc := range []struct {
@@ -42,7 +44,7 @@ func TestQuotaFlow(t *testing.T) {
 			db, m, _ := sqlmock.New()
 			defer db.Close()
 			expectChatCharge(m, tc.minute, tc.day)
-			e := chargeChat(context.Background(), sqlx.NewSqlConnFromDB(db), "42", 0, "我的工作怎么选", time.Now())
+			e := chargeChat(context.Background(), sqlx.NewSqlConnFromDB(db), "42", 0, 99, "我的工作怎么选", time.Now())
 			if !errors.Is(e, tc.want) {
 				t.Fatalf("%v", e)
 			}
@@ -58,7 +60,7 @@ func TestReportGiftBeforeDaily(t *testing.T) {
 	expectPolicy(m)
 	expectBucket(m, "42", "ask_minute", 0, 12)
 	expectBucket(m, "report:33", "report_gift", 4, 5)
-	if e := chargeChat(context.Background(), sqlx.NewSqlConnFromDB(db), "42", 33, "为什么", time.Now()); e != nil {
+	if e := chargeChat(context.Background(), sqlx.NewSqlConnFromDB(db), "42", 33, 99, "为什么", time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	if e := m.ExpectationsWereMet(); e != nil {

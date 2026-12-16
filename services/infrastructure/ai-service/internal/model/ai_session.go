@@ -71,9 +71,6 @@ func (m *conversationModel) CreateSession(ctx context.Context, userId, skillCode
 		if strings.TrimSpace(question) == "" {
 			return nil
 		}
-		if e = chargeChat(ctx, tx, userId, 0, question, time.Now()); e != nil {
-			return e
-		}
 		if inputJSON == "" {
 			inputJSON = "{}"
 		}
@@ -88,7 +85,10 @@ func (m *conversationModel) CreateSession(ctx context.Context, userId, skillCode
 			return e
 		}
 		pendingId, e = pending.LastInsertId()
-		return e
+		if e != nil {
+			return e
+		}
+		return chargeChat(ctx, tx, userId, 0, pendingId, question, time.Now())
 	})
 	return
 }
@@ -162,9 +162,6 @@ func (m *conversationModel) CreateTurn(ctx context.Context, sessionId, reportID 
 		if s.Status != SessionStatusActive {
 			return ErrSessionClosed
 		}
-		if e := chargeChat(ctx, tx, userId, reportID, content, time.Now()); e != nil {
-			return e
-		}
 		if inputJSON == "" {
 			inputJSON = "{}"
 		}
@@ -180,6 +177,9 @@ func (m *conversationModel) CreateTurn(ctx context.Context, sessionId, reportID 
 		}
 		pendingId, e = res.LastInsertId()
 		if e != nil {
+			return e
+		}
+		if e = chargeChat(ctx, tx, userId, reportID, pendingId, content, time.Now()); e != nil {
 			return e
 		}
 		_, e = tx.ExecCtx(ctx, "UPDATE ai_session SET title=IF(title='新对话',?,title),update_time=CURRENT_TIMESTAMP WHERE id=?", conversationTitle(content), sessionId)
@@ -201,8 +201,18 @@ func (m *conversationModel) FailMessage(ctx context.Context, id int64, message s
 	if len(r) > 255 {
 		message = string(r[:255])
 	}
-	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET status=?,stage='failed',error_message=? WHERE id=? AND role=?", MessageStatusFailed, message, id, RoleAssistant)
-	return err
+	return m.conn.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		res, err := tx.ExecCtx(ctx, "UPDATE ai_message SET status=?,stage='failed',error_message=? WHERE id=? AND role=? AND status=?", MessageStatusFailed, message, id, RoleAssistant, MessageStatusPending)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		_, err = tx.ExecCtx(ctx, "UPDATE ai_question_credit SET message_id=NULL,used_at=NULL WHERE message_id=?", id)
+		return err
+	})
 }
 func (m *conversationModel) PrepareRetry(ctx context.Context, sessionId, messageId, reportID int64, userId string) (bool, error) {
 	var accepted bool
@@ -219,7 +229,7 @@ func (m *conversationModel) PrepareRetry(ctx context.Context, sessionId, message
 		if err = tx.QueryRowCtx(ctx, &question, "SELECT content FROM ai_message WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1", sessionId, messageId); err != nil {
 			return err
 		}
-		if err = chargeChat(ctx, tx, userId, reportID, question, time.Now()); err != nil {
+		if err = chargeChat(ctx, tx, userId, reportID, messageId, question, time.Now()); err != nil {
 			return err
 		}
 		accepted = true
@@ -228,8 +238,13 @@ func (m *conversationModel) PrepareRetry(ctx context.Context, sessionId, message
 	return accepted && err == nil, err
 }
 func (m *conversationModel) RecoverPending(ctx context.Context) error {
-	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET status=?,error_message='服务重启，点击重试' WHERE role=? AND status=?", MessageStatusFailed, RoleAssistant, MessageStatusPending)
-	return err
+	return m.conn.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		if _, err := tx.ExecCtx(ctx, "UPDATE ai_message SET status=?,error_message='服务重启，点击重试' WHERE role=? AND status=?", MessageStatusFailed, RoleAssistant, MessageStatusPending); err != nil {
+			return err
+		}
+		_, err := tx.ExecCtx(ctx, `UPDATE ai_question_credit c JOIN ai_message m ON m.id=c.message_id SET c.message_id=NULL,c.used_at=NULL WHERE m.role=? AND m.status=?`, RoleAssistant, MessageStatusFailed)
+		return err
+	})
 }
 
 func conversationTitle(question string) string {

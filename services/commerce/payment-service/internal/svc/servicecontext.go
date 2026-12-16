@@ -1,12 +1,14 @@
 package svc
 
 import (
+	"errors"
 	"github.com/askxuan/payment-service/internal/cashier"
 	"github.com/askxuan/payment-service/internal/config"
 	"github.com/askxuan/payment-service/internal/growth"
 	"github.com/askxuan/payment-service/internal/model"
 	"github.com/askxuan/payment-service/internal/mq"
 	"github.com/askxuan/payment-service/internal/paychannel"
+	"github.com/askxuan/payment-service/internal/points"
 	"github.com/askxuan/payment-service/internal/rpcclient"
 
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -30,7 +32,9 @@ type ServiceContext struct {
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	db := sqlx.NewMysql(c.DataSource)
+	db := sqlx.NewMysql(c.DataSource, sqlx.WithAcceptable(func(err error) bool {
+		return errors.Is(err, points.ErrBalance) || errors.Is(err, points.ErrQuestionPrice)
+	}))
 	producer := mq.NewProducer(db,
 		c.RabbitMQ.Host, c.RabbitMQ.Port,
 		c.RabbitMQ.User, c.RabbitMQ.Password, c.RabbitMQ.VHost,
