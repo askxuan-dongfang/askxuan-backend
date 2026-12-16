@@ -280,6 +280,22 @@ func (d *Document) Add(tool, raw string) {
 			b.Note = "动爻：" + scalar(plate["动爻"])
 			d.Blocks = append(d.Blocks, b)
 		}
+		if body, use := obj(plate["体卦"]), obj(plate["用卦"]); body["卦名"] != nil && use["卦名"] != nil {
+			d.Blocks = append(d.Blocks, Block{Kind: "pairs", Title: "体用关系", Source: tool, Note: scalar(obj(m["体用分析"])["关系"]), Items: []Item{
+				{"体卦", scalar(body["卦名"]) + scalar(body["五行"]), scalar(body["所属"])},
+				{"用卦", scalar(use["卦名"]) + scalar(use["五行"]), scalar(use["所属"])},
+			}})
+		}
+		readings := Block{Kind: "table", Title: "卦辞与象辞", Source: tool, Columns: []string{"阶段", "卦名", "卦辞", "象辞"}}
+		for _, k := range []string{"本卦", "互卦", "变卦"} {
+			v := obj(plate[k])
+			if v["卦辞"] != nil {
+				readings.Rows = append(readings.Rows, []string{k, scalar(v["卦名"]), scalar(v["卦辞"]), scalar(v["象辞"])})
+			}
+		}
+		if len(readings.Rows) > 0 {
+			d.Blocks = append(d.Blocks, readings)
+		}
 		table("阶段推演", []string{"阶段", "落点", "关系", "表达式"}, list(m["阶段推演"]))
 	case "daliuren":
 		b := Block{Kind: "palaces", Title: "六壬天地盘", Source: tool}
@@ -289,6 +305,14 @@ func (d *Document) Add(tool, raw string) {
 		}
 		if len(b.Items) > 0 {
 			d.Blocks = append(d.Blocks, b)
+		}
+		if info := obj(m["基本信息"]); info["课式"] != nil {
+			d.Blocks = append(d.Blocks, Block{Kind: "pairs", Title: "起课依据", Source: tool, Note: scalar(info["课式"]), Items: []Item{
+				{"起课时间", scalar(info["占测时间"]), scalar(info["昼夜"])},
+				{"月将", scalar(info["月将"]), scalar(info["月将名称"])},
+				{"四柱", scalar(info["四柱"]), ""},
+				{"空亡", scalar(obj(info["关键状态"])["空亡"]), ""},
+			}})
 		}
 		table("四课", []string{"课别", "乘将", "上神", "下神"}, list(m["四课"]))
 		table("三传", []string{"传序", "地支", "天将", "六亲", "遁干"}, list(m["三传"]))
@@ -300,8 +324,21 @@ func (d *Document) Add(tool, raw string) {
 			}
 		}
 		if len(b.Items) > 0 {
-			b.Note = "落宫：" + scalar(obj(m["结果"])["落宫"])
+			result := obj(m["结果"])
+			b.Note = "落宫：" + scalar(result["落宫"])
 			d.Blocks = append(d.Blocks, b)
+			info := obj(m["起课信息"])
+			if info["时辰序号"] != nil {
+				d.Blocks = append(d.Blocks, Block{Kind: "pairs", Title: "起课依据", Source: tool, Items: []Item{
+					{"农历月", scalar(info["农历月"]), ""}, {"农历日", scalar(info["农历日"]), ""}, {"时辰", scalar(info["时辰"]), scalar(info["时辰序号"])},
+				}})
+			}
+			if result["释义"] != nil {
+				d.Blocks = append(d.Blocks, Block{Kind: "pairs", Title: "落宫释义", Source: tool, Items: []Item{
+					{"五行", scalar(result["五行"]), ""}, {"方位", scalar(result["方位"]), ""}, {"传统性质", scalar(result["性质"]), ""},
+					{"释义", scalar(result["释义"]), ""}, {"诗诀", scalar(result["诗诀"]), ""},
+				}})
+			}
 		}
 	case "taiyi":
 		table("太乙九星阵列", []string{"观测层级", "太乙名", "北斗名", "五行", "方位", "宫位"}, list(m["九星阵列"]))
