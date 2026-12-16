@@ -87,13 +87,27 @@ func sourcedNames(in map[string]any) ([]string, EvidenceChart, error) {
 		}
 		return matches[i].order < matches[j].order
 	})
-	b := EvidenceChart{Kind: "table", Title: "候选名字与出处", Columns: []string{"候选", "出处", "取字原句（简体）"}, Note: "按偏好中的书名和用字优先选择。同句按先后顺序取字，可能不相邻。重名与商标以另行查询结果为准。"}
+	b := EvidenceChart{Kind: "table", Title: "候选名字与出处", Columns: []string{"候选", "出处", "取字原句（简体）", "取字位置"}, Note: "位置按原句从 1 开始计数，不含姓氏。重名与商标另行核查。"}
 	var names []string
 	for _, m := range matches[:min(3, len(matches))] {
 		p := m.entry
 		name := surname + p.Name
 		names = append(names, name)
-		b.Rows = append(b.Rows, []string{name, "《" + p.Book + "》" + p.Chapter, p.Line})
+		letters := []rune(p.Name)
+		line := []rune(p.Line)
+		positions := []string{}
+		cursor := 0
+		for _, letter := range letters {
+			for cursor < len(line) && line[cursor] != letter {
+				cursor++
+			}
+			if cursor == len(line) {
+				return nil, b, errors.New("取字与原句不一致")
+			}
+			cursor++
+			positions = append(positions, fmt.Sprintf("%c为第%d字", letter, cursor))
+		}
+		b.Rows = append(b.Rows, []string{name, "《" + p.Book + "》" + p.Chapter, p.Line, strings.Join(positions, "、")})
 	}
 	if len(names) == 0 {
 		return nil, b, errors.New("避用条件下无可核验的候选名字，请调整选书或用字")

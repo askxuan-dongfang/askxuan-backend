@@ -80,6 +80,10 @@ func (l *SessionCreateLogic) Create(req *types.SessionCreateReq) (*types.Session
 	if err != nil {
 		return nil, err
 	}
+	inputJSON, err = attachCharts(l.ctx, l.svcCtx, req.UserId, inputJSON, req.ChartIDs)
+	if err != nil {
+		return nil, err
+	}
 	attachmentsJSON, err := encodeAttachments(req.Attachments)
 	if err != nil {
 		return nil, common.ErrParamInvalid

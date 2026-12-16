@@ -33,6 +33,8 @@ func bindReferences(s *svc.ServiceContext, in *askagent.Input, user string, obse
 				query = in.Question
 			}
 			r, e = s.Knowledge.SearchKnowledge(knowledge.WithRetrieval(ctx, s.Retrieval), query, s.KnowledgeBases)
+		} else if in.Report != nil && in.Report.ID > 0 {
+			r, e = s.Knowledge.ReportMemories(ctx, owner, in.Question, in.Report.ID)
 		} else {
 			r, e = s.Knowledge.Search(ctx, kind, owner, in.Question)
 		}

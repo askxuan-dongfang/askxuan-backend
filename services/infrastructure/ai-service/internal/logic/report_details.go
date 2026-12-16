@@ -72,6 +72,9 @@ func (m *reportMCP) details(ctx context.Context, r *Report, charts []computedCha
 		if len(data) == 0 {
 			return errors.New("empty calculation detail")
 		}
+		if err := verifyChartDetail(code, charts, data); err != nil {
+			return err
+		}
 		if code == "liuyao_line" {
 			query, _ := data["查询"].(map[string]any)
 			if query["本卦"] != args["hexagramName"] || args["changedHexagramName"] != nil && query["变卦"] != args["changedHexagramName"] {
@@ -196,10 +199,18 @@ func (m *reportMCP) details(ctx context.Context, r *Report, charts []computedCha
 			}
 			detail := extra[0]["data"].(map[string]any)
 			stars, _ := detail["星门神"].(map[string]any)
-			if stars["八门"] != p["八门"] {
-				return nil, errors.New("gate does not match original chart")
+			if duty, ok := detail["值符值使"].(map[string]any); ok && duty["值使"] != fmt.Sprint(p["八门"], " 落", p["宫位"]) {
+				return nil, errors.New("值使详查与九宫落位不一致，请核查排盘")
+			}
+			for _, key := range []string{"八门", "九星", "八神"} {
+				if p[key] != nil && stars[key] != p[key] {
+					return nil, fmt.Errorf("奇门%s与主盘不一致", key)
+				}
 			}
 			break
+		}
+		if len(extra) == 0 {
+			return nil, errors.New("九宫缺少值使门")
 		}
 	case "date_select":
 		if facts["dateMode"] == "range" && (facts["weekdayOnly"] == nil || facts["weekdayOnly"] == "all") {
@@ -211,4 +222,54 @@ func (m *reportMCP) details(ctx context.Context, r *Report, charts []computedCha
 		}
 	}
 	return extra, nil
+}
+
+// These checks compare different projections of the same underlying chart.
+// Never count them as an independent engine or choose an answer by voting.
+func verifyChartDetail(tool string, charts []computedChart, detail map[string]any) error {
+	switch tool {
+	case "bazi_wuxing":
+		base, _ := charts[0].data["基本信息"].(map[string]any)
+		day, _ := detail["日主"].(map[string]any)
+		if base["日主"] != nil && day["天干"] != base["日主"] {
+			return errors.New("日主与五行详查不一致")
+		}
+	case "bazi_hepan":
+		pair, _ := detail["双方"].([]any)
+		for i, c := range charts {
+			original, _ := c.data["四柱"].([]any)
+			if len(original) == 0 {
+				continue
+			}
+			if len(pair) != 2 {
+				return errors.New("合盘缺少双方资料")
+			}
+			person, _ := pair[i].(map[string]any)
+			pillars, _ := person["四柱"].([]any)
+			if len(pillars) != len(original) {
+				return errors.New("合盘柱位不完整")
+			}
+			for j, a := range original {
+				v, _ := a.(map[string]any)
+				w, _ := pillars[j].(map[string]any)
+				if v["干支"] != w["干支"] || v["柱"] != w["柱"] {
+					return errors.New("合盘与原局四柱不一致")
+				}
+			}
+		}
+	case "ziwei_palace":
+		rows, _ := charts[0].data["十二宫位"].([]any)
+		if len(rows) == 0 {
+			return nil
+		}
+		target, _ := detail["宫位概览"].(map[string]any)
+		for _, row := range rows {
+			palace, _ := row.(map[string]any)
+			if palace["宫位索引"] == target["宫位索引"] && palace["干支"] == target["干支"] && palace["宫位"] == target["宫位"] {
+				return nil
+			}
+		}
+		return errors.New("紫微详查与原盘宫位不一致")
+	}
+	return nil
 }

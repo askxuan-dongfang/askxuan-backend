@@ -100,6 +100,10 @@ func (l *MessageSendLogic) Send(req *types.MessageSendReq) (*types.MessageSendRe
 		data, _ := json.Marshal(fields)
 		inputJSON = string(data)
 	}
+	inputJSON, err = attachCharts(l.ctx, l.svcCtx, req.UserId, inputJSON, req.ChartIDs)
+	if err != nil {
+		return nil, err
+	}
 	attachmentsJSON, err := encodeAttachments(req.Attachments)
 	if err != nil {
 		return nil, common.ErrParamInvalid

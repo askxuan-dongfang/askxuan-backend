@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -98,7 +99,7 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 	if err != nil {
 		return TopicEvidence{}, err
 	}
-	out := TopicEvidence{Version: "20260929.1", Source: "汉字读音词典与字符核验", Title: "名字读音与用字核验", Note: "逐字词典读音候选，多音字与姓氏读法须本人确认；不推断生僻程度，附字典笔画和适用范围内的五格；不生成吉凶分数。起名模式仅核验已填姓氏/候选，AI 新建议尚未核验。", Columns: []string{"已填名称", "字符数", "逐字读音候选", "待核对", "连读声调（普通话字典音）"}, Rows: [][]string{}}
+	out := TopicEvidence{Version: "20260929.1", Source: "汉字读音词典与字符核验", Title: "名字读音与用字核验", Note: "逐字词典读音候选，多音字与姓氏读法须本人确认；不推断生僻程度，附字典笔画和适用范围内的五格；不生成吉凶分数。起名模式仅核验已填姓氏/候选，AI 新建议尚未核验。", Columns: []string{"已填名称", "字符数", "逐字读音候选", "待核对", "连读声调（普通话字典音）", "字典交叉核对"}, Rows: [][]string{}}
 	if personalName(in) {
 		var origins EvidenceChart
 		names, origins, err = sourcedNames(in)
@@ -114,7 +115,7 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 	opts.Style = pinyin.Tone
 	opts.Heteronym = true
 	for _, name := range names {
-		readings, notes, tones := []string{}, []string{}, []string{}
+		readings, notes, tones, checks := []string{}, []string{}, []string{}, []string{}
 		seen := map[rune]bool{}
 		for _, r := range name {
 			if seen[r] {
@@ -130,6 +131,19 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 				continue
 			}
 			ps := pinyin.SinglePinyin(r, opts)
+			_, _, _, py := dictionaryReading(r)
+			// A shared reading is a suggestion, never a decision for a polyphonic name.
+			agree := py != "" && slices.Contains(ps, py)
+			switch {
+			case py == "" || len(ps) == 0:
+				checks = append(checks, string(r)+"缺少第二份读音")
+			case !agree:
+				checks = append(checks, string(r)+"字典标音"+py+"与拼音候选不同，待本人确认")
+			case len(ps) > 1:
+				checks = append(checks, string(r)+"共同读音"+py+"，仅供试读")
+			default:
+				checks = append(checks, string(r)+"两表相同")
+			}
 			if len(ps) == 0 {
 				tones = append(tones, "待核")
 				readings = append(readings, string(r)+"：词典未覆盖")
@@ -138,6 +152,9 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 				if len(ps) > 1 {
 					tones = append(tones, "待定")
 					notes = append(notes, string(r)+"为多音字")
+				} else if py != "" && !agree {
+					tones = append(tones, "待定")
+					notes = append(notes, string(r)+"读音有差异")
 				} else {
 					tone := "待核"
 					for i, vowels := range []string{"āēīōūǖ", "áéíóúǘ", "ǎěǐǒǔǚ", "àèìòùǜ"} {
@@ -157,7 +174,7 @@ func namingEvidence(in map[string]any) (TopicEvidence, error) {
 		if len(notes) == 0 {
 			notes = append(notes, "仍需核对方言谐音及实际使用环境")
 		}
-		out.Rows = append(out.Rows, []string{name, fmt.Sprint(utf8.RuneCountInString(name)), strings.Join(readings, "；"), strings.Join(notes, "；"), strings.Join(tones, " → ")})
+		out.Rows = append(out.Rows, []string{name, fmt.Sprint(utf8.RuneCountInString(name)), strings.Join(readings, "；"), strings.Join(notes, "；"), strings.Join(tones, " → "), strings.Join(checks, "；")})
 	}
 	return out, nil
 }
@@ -469,7 +486,11 @@ func (c *MCPClient) callTopic(ctx context.Context, code, args string) (string, e
 				}
 				lookup["name"] = strings.Join(selected, "、")
 			}
-			out.Charts = append(out.Charts, nameSearch(ctx, lookup)...)
+			search := nameSearch(ctx, lookup)
+			if len(search) == 0 {
+				out.Note += " 本次没有请求重名或商标查询，无法判断是否重名或服务是否接通。"
+			}
+			out.Charts = append(out.Charts, search...)
 		}
 	case "fengshui":
 		out = spaceEvidence(in)

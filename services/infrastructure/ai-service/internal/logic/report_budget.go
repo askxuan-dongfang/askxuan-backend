@@ -27,7 +27,7 @@ func selectReportModel(ctx context.Context, s *svc.ServiceContext, topic string)
 	return s.Provider.ModelFor(provider.Request{Model: s.AgentDefaultModel}), nil
 }
 
-// A report may write, review, repair once, and review again. Give those stages
+// Writing, review and any evidence-based corrections share
 // one bounded total deadline; nested writers must not expire before their parent.
 func reportExecutionTimeout(stageSeconds int) time.Duration {
 	return time.Duration(min(max(60, stageSeconds), 150)) * 4 * time.Second

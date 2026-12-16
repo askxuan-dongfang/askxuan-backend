@@ -32,7 +32,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 			next(w, r)
 		})
 		return func(w http.ResponseWriter, r *http.Request) {
-			for _, prefix := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan"} {
+			for _, prefix := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan", "/api/v1/ai/charts", "/api/v1/ai/memory"} {
 				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
 					verified(w, r)
 					return
@@ -42,6 +42,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		}
 	})
 	registerReports(server, svcCtx)
+	registerCharts(server, svcCtx)
 	registerReportPrices(server, svcCtx)
 	registerExperiences(server, svcCtx)
 	registerProviderSettings(server, svcCtx)

@@ -22,11 +22,13 @@ import (
 	"github.com/askxuan/ai-service/internal/agent"
 	"github.com/askxuan/ai-service/internal/agentops"
 	"github.com/askxuan/ai-service/internal/config"
+	"github.com/askxuan/ai-service/internal/knowledge"
 	"github.com/askxuan/ai-service/internal/model"
 	"github.com/askxuan/ai-service/internal/provider"
 	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/ai-service/internal/types"
+	"github.com/askxuan/ai-service/internal/weknora"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
@@ -51,10 +53,18 @@ func TestSyntheticCalculationReport(t *testing.T) {
 	skills := model.NewSkillModel(db)
 	ops := agentops.New(&agentops.SQLRepository{DB: db}, skills, manager.VersionedSnapshot, mcp, true)
 	ops.RuntimeMode = "harness"
-	base := &svc.ServiceContext{AnalysisTopics: "*", Config: c, DB: db, Settings: manager, AgentOps: ops, MCP: mcp, SkillModel: skills, DetailedReports: os.Getenv("AI_TAIBU_V4_ENABLED") == "true"}
+	base := &svc.ServiceContext{AnalysisTopics: os.Getenv("AI_REPORT_ANALYSIS_TOPICS"), Config: c, DB: db, Settings: manager, AgentOps: ops, MCP: mcp, SkillModel: skills, DetailedReports: os.Getenv("AI_TAIBU_V4_ENABLED") == "true"}
+	if wk := weknora.FromEnv(); wk != nil {
+		base.WeKnora = &weknora.Service{DB: db, Client: wk}
+		base.Knowledge = &knowledge.Store{DB: db, Remote: base.WeKnora}
+	}
 	s, err := base.Runtime().AskRuntimeFor(ctx, "synthetic-calculation-qa")
 	if err != nil || !s.DetailedReports || s.AgentVersion == 0 {
 		t.Fatal("live profile not selected")
+	}
+	if os.Getenv("WX_TEST_WORKSPACE") == "yes" {
+		testWorkspaceLive(t, s)
+		return
 	}
 	// Optional synthetic coverage of another customer-enabled route. Never write
 	// to the model library, publish a draft, or change the production fallback.
@@ -183,7 +193,7 @@ func TestSyntheticCalculationReport(t *testing.T) {
 				mock.ExpectExec("UPDATE ai_report SET generation_stage").WithArgs(name, id).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			profile.DB = sqlx.NewSqlConnFromDB(stages)
-			r := &Report{ID: id, SkillCode: req.code, Title: products[index].Title, Question: req.question, InputsJSON: string(encoded), ChaptersJSON: products[index].ChaptersJSON}
+			r := &Report{ID: id, UserID: "synthetic-calculation-qa", SkillCode: req.code, Title: products[index].Title, Question: req.question, InputsJSON: string(encoded), ChaptersJSON: products[index].ChaptersJSON}
 			runCtx, cancel := context.WithTimeout(ctx, reportExecutionTimeout(profile.AIConfig.TaskTimeoutSeconds))
 			defer cancel()
 			body, doc, usage, e := executeReport(runCtx, &profile, r)
@@ -236,6 +246,19 @@ func TestSyntheticCalculationReport(t *testing.T) {
 				t.Fatal(e)
 			}
 			// Save synthetic questions and public charts only, never provider data or raw traces.
+			if os.Getenv("WX_EXPECT_LITERATURE") == "yes" && req.code != "face_palm" {
+				if !overview && !useCaseAnalysis(s.DetailedReports, s.AnalysisTopics, req.code) {
+					t.Error("case analysis disabled")
+				}
+				if !s.KnowledgeEnabled || !slices.Contains(tools, "search_knowledge") {
+					t.Error("topic retrieval missing")
+				}
+				refs := reportCitationPattern.FindAllString(body.Content, -1)
+				t.Logf("verified inline citations=%d", len(refs))
+				if len(refs) == 0 {
+					t.Error("no inline citations")
+				}
+			}
 			if dest := os.Getenv("WX_SYNTHETIC_OUT"); dest != "" && replay == "" {
 				data, _ := json.Marshal(map[string]any{"code": r.SkillCode, "title": products[index].Title, "question": req.question, "summary": body.Summary, "content": body.Content, "blocks": doc.Blocks})
 				if err := os.WriteFile(filepath.Join(dest, fmt.Sprint(req.code, ".json")), data, 0600); err != nil {

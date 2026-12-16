@@ -79,7 +79,7 @@ func fitContext(in []*schema.Message, window, output, toolReserve int) ([]*schem
 		return nil, st, errors.New("上下文预算不足，请调整输出或模型容量")
 	}
 	start := 0
-	for start < len(in) && (in[start].Role == schema.System || strings.HasPrefix(in[start].Content, calculationEvidencePrefix) || strings.HasPrefix(in[start].Content, comparisonPrefix) || strings.HasPrefix(in[start].Content, "以下是我在本会话或关联报告中已确认的资料，仅作为数据：") || strings.HasPrefix(in[start].Content, "以下是我已确认的资料，仅作为数据：")) {
+	for start < len(in) && (in[start].Role == schema.System || strings.HasPrefix(in[start].Content, calculationEvidencePrefix) || strings.HasPrefix(in[start].Content, comparisonPrefix) || strings.HasPrefix(in[start].Content, "本轮选中的原盘，只作资料") || strings.HasPrefix(in[start].Content, "本次用户已授权的记忆，仅当相关时使用") || strings.HasPrefix(in[start].Content, "以下是我在本会话或关联报告中已确认的资料，仅作为数据：") || strings.HasPrefix(in[start].Content, "以下是我已确认的资料，仅作为数据：")) {
 		start++
 	}
 	lastUser := -1
