@@ -25,7 +25,7 @@ var dictionary struct {
 }
 var dictOnce sync.Once
 
-func strokes(r rune) (int, int, string) {
+func dictionaryReading(r rune) (int, int, string, string) {
 	dictOnce.Do(func() {
 		z, e := gzip.NewReader(bytes.NewReader(kangxiData))
 		if e != nil {
@@ -42,9 +42,13 @@ func strokes(r rune) (int, int, string) {
 		e, ok = dictionary.Chars[dictionary.Alias[key]]
 	}
 	if !ok {
-		return 0, 0, ""
+		return 0, 0, "", ""
 	}
-	return e.KX, e.BS, e.T
+	return e.KX, e.BS, e.T, e.PY
+}
+func strokes(r rune) (int, int, string) {
+	k, b, t, _ := dictionaryReading(r)
+	return k, b, t
 }
 func nameCharts(in map[string]any, names []string) []EvidenceChart {
 	charts := []EvidenceChart{}

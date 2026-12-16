@@ -19,7 +19,7 @@ const reportCitationWritingRules = "引用编号统一用[资料N]，仅标在�
 
 const reportCalibrationSourceRules = "\n来源按归属核对：对应本次计算对象与字段的逐字复述沿用工具字形，不强改为检索版本；[资料N]或书籍引文仍按该片段原字形，不能借工具另版放行；混合来源分句标清，不任选来源。工具不背书未输出的关键词、象意或解释；拼接、编造、错对象和未计算事实仍属冲突。"
 
-const reportCalibrationWritingRules = "\n校准要求：摘要、表格和正文均逐项对照本次计算。透干仅指四柱天干，藏干不称透出；五行数量注明统计口径，不能遗漏天干或把等权数量当旺衰；部分爻的旺衰不能扩展到未输出旺衰的变爻。年龄注明周岁或工具采用的虚岁口径。完整盘面见平台图表，正文只取与问题相关的3至5条事实，不复抄全盘；比较表围绕用户选择。文献优先明确标为释义，保留实际[资料N]、主体与条件；短引文须忠实，勿用引号将转述冒充原句或补造信息。全文由平台知识图表展示，正文不整段复述。实际只算到参考日期节点时，不把现实行动建议写成未经计算的运限起止时间。不要展示校准、核验更正、上一版、current_calculation 等生成过程标签。" + reportCitationWritingRules + reportCalibrationSourceRules + "内置规则版本和格式化执行状态标签不写入正文；已确认的项目或文献版本可保留。"
+const reportCalibrationWritingRules = "\n校准要求：摘要、表格和正文均逐项对照本次计算。透干仅指四柱天干，藏干不称透出；五行数量注明统计口径，不能遗漏天干或把等权数量当旺衰；部分爻的旺衰不能扩展到未输出旺衰的变爻。年龄注明周岁或工具采用的虚岁口径。文献优先明确标为释义，保留实际[资料N]、主体与条件；短引文须忠实，勿用引号将转述冒充原句或补造信息。全文由平台知识图表展示，正文不整段复述。实际只算到参考日期节点时，不把现实行动建议写成未经计算的运限起止时间。不要展示校准、核验更正、上一版、current_calculation 等生成过程标签。" + reportCitationWritingRules + reportCalibrationSourceRules + "内置规则版本和格式化执行状态标签不写入正文；已确认的项目或文献版本可保留。"
 
 const reportCalibrationRelationshipRules = "\n合盘角色规则：用户没说明谁重计划、谁偏临场时只称计划方、临场方，不由命盘或性别替用户分配角色；已明确的归属必须保持。"
 
@@ -49,14 +49,16 @@ const reportCalibrationInstruction = `report_calibration_v1
 只返回JSON：{"issues":[{"quote":"原文短句","basis":"输入或计算证据及冲突"}]}。`
 
 type reportCalibrationInput struct {
-	Topic         string               `json:"topic"`
-	Question      string               `json:"question"`
-	Inputs        json.RawMessage      `json:"confirmedInputs"`
-	ImageDataURLs []string             `json:"-"`
-	Calculations  json.RawMessage      `json:"calculations"`
-	Charts        []reportdoc.Block    `json:"charts"`
-	Sources       []reportdoc.Evidence `json:"retrievedSources"`
-	Draft         reportBody           `json:"draft"`
+	OverviewFocus  string               `json:"-"`
+	ReviewAnalysis bool                 `json:"-"`
+	Topic          string               `json:"topic"`
+	Question       string               `json:"question"`
+	Inputs         json.RawMessage      `json:"confirmedInputs"`
+	ImageDataURLs  []string             `json:"-"`
+	Calculations   json.RawMessage      `json:"calculations"`
+	Charts         []reportdoc.Block    `json:"charts"`
+	Sources        []reportdoc.Evidence `json:"retrievedSources"`
+	Draft          reportBody           `json:"draft"`
 }
 
 type reportCalibrationIssue struct {
@@ -88,6 +90,11 @@ func reportCalibrationRequest(req provider.Request, window int, input reportCali
 		return req, err
 	}
 	req.SystemPrompt = reportCalibrationInstruction + reportCalibrationSourceRules
+	if input.OverviewFocus != "" {
+		req.SystemPrompt += "\n【全专题解读审读】本次没有个人问题。审读全盘综合和逐项解读，不要求给虚构困惑、二选一或虚构人物分工。若只照抄计算表、将不同项用同一套话解释、没有说明各部分怎样相互影响，或擅自推定个人处境，应引用草稿连续原句并指出需补足的分析。仅在本次实际资料范围内核查。" + input.OverviewFocus
+	} else if focus := analysisFocus[input.Topic]; input.ReviewAnalysis && focus != "" {
+		req.SystemPrompt += "\n另核查报告是否实际回答问题。若全文只是复述图表或笼统建议，找不到至少一处把具体依据、解释和本题取舍连起来的分析，或全文完全没有能区分备选解释的现实条件或验证办法，也算缺项。引用草稿现有的连续短句作 quote，basis 写清缺了哪一步及如何在已有资料内补足。不要因文风、措辞或缺少未经计算的内容报错。专题核对方向：" + focus
+	}
 	if input.Topic == "liuyao" {
 		req.SystemPrompt += reportCalibrationLiuyaoGroundingRules
 	}

@@ -62,3 +62,12 @@ func TestResolveUserID(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionCreateParsesChartIDs(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/ai/sessions", strings.NewReader(`{"skillCode":"general","question":"对照这两张盘","inputs":{},"chartIds":[12,31]}`))
+	r.Header.Set("Content-Type", "application/json")
+	var req types.SessionCreateReq
+	if err := httpx.Parse(r, &req); err != nil || len(req.ChartIDs) != 2 || req.ChartIDs[1] != 31 {
+		t.Fatal(err, req.ChartIDs)
+	}
+}

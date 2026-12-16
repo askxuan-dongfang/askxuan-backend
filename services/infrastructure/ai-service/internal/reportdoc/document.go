@@ -125,6 +125,45 @@ func (d *Document) Add(tool, raw string) {
 		d.Blocks = append(d.Blocks, b)
 	}
 	switch tool {
+	case "bazi_wuxing":
+		y := obj(m["月令"])
+		d.Blocks = append(d.Blocks, Block{Kind: "pairs", Source: tool, Title: "月令与日主", Items: []Item{{Label: "月支", Value: scalar(y["月支"]), Detail: scalar(y["月令五行"])}, {Label: "日主状态", Value: scalar(y["日主状态"])}}})
+		table("月令藏干与透出", []string{"天干", "气性", "透出"}, list(y["藏干"]))
+		table("通根依据", []string{"结果", "说明"}, list(m["通根"]))
+	case "bazi_relations":
+		table("岁运与原局", []string{"类型", "说明"}, list(m["叠加关系"]))
+	case "bazi_liunian_scan":
+		table("三年流年对照", []string{"流年", "干支", "天干十神", "地支主气十神", "大运"}, list(m["逐年"]))
+	case "bazi_hepan":
+		x := obj(m["日主互见"])
+		d.Blocks = append(d.Blocks, Block{Kind: "pairs", Source: tool, Title: "双方日主互见", Items: []Item{{Label: "十神互见", Value: scalar(x["说明"])}, {Label: "五行关系", Value: scalar(x["五行生克"])}}})
+		b := Block{Kind: "table", Source: tool, Title: "两盘干支关系", Columns: []string{"双方柱位", "类型", "关系"}, Note: "原局五行有无包含藏干，另列的表层计数只统计八个字。"}
+		for _, group := range []string{"日柱之间", "年柱之间", "其余关系"} {
+			for _, raw := range list(m[group]) {
+				relation := obj(raw)
+				var positions []string
+				for _, v := range list(relation["位置"]) {
+					pos := obj(v)
+					positions = append(positions, scalar(pos["柱"])+scalar(pos["字"]))
+				}
+				b.Rows = append(b.Rows, []string{strings.Join(positions, "、"), scalar(relation["类型"]), scalar(relation["说明"])})
+			}
+		}
+		if len(b.Rows) > 0 {
+			d.Blocks = append(d.Blocks, b)
+		}
+	case "ziwei_palace":
+		title := scalar(obj(m["查询"])["宫位"])
+		table(title+" · 三方四正", []string{"角色", "宫位", "干支", "主星", "辅星"}, list(m["三方四正"]))
+		table(title+" · 宫干四化飞出", []string{"类型", "说明"}, list(m["宫干四化飞出"]))
+		table(title+" · 四化飞入", []string{"类型", "说明"}, list(m["四化飞入"]))
+	case "qimen_palace":
+		title := scalar(obj(m["宫位"])["宫位"])
+		table(title+" · 值使落宫", []string{"类型", "说明"}, list(m["生克"]))
+	case "liuyao_line":
+		table("原卦逐爻详查", []string{"爻位", "六亲", "六神", "世应", "动静", "旺衰判据"}, list(m["爻详情"]))
+	case "almanac_select":
+		table("区间宜忌筛选", []string{"日期", "日干支", "冲煞", "宜", "忌"}, list(m["候选日"]))
 	case "search_knowledge":
 		b := Block{Kind: "citations", Title: "知识依据", Source: tool, Note: "检索到的资料原文；引用仅在对应版本有效。"}
 		for _, v := range list(m["hits"]) {

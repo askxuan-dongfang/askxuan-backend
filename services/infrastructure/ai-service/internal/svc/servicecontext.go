@@ -21,6 +21,8 @@ import (
 
 // ServiceContext ai 服务依赖容器
 type ServiceContext struct {
+	DetailedReports   bool
+	AnalysisTopics    string
 	Retrieval         knowledge.RetrievalPolicy
 	KnowledgeBases    []string
 	WeKnora           *weknora.Service
@@ -110,6 +112,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		CustomerModelIDs:  snapshot.CustomerModelIDs,
 		Guard:             agent.NewGuard(snapshot.Config.MaxInputChars, snapshot.Config.BlockedTerms),
 		MCP:               mcp,
+		DetailedReports:   os.Getenv("AI_TAIBU_V4_ENABLED") == "true",
+		AnalysisTopics:    os.Getenv("AI_REPORT_ANALYSIS_TOPICS"),
 		ImageLoader:       agent.NewImageLoader(runtimeAI.AllowedImageHosts, runtimeAI.ImageMaxBytes),
 		AIConfig:          snapshot.Config,
 		Settings:          manager,

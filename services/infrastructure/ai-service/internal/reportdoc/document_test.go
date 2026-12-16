@@ -62,3 +62,11 @@ func TestToolTextIsNeverExecutedOrInterpretedAsLayout(t *testing.T) {
 		t.Fatal("arbitrary tool text became a chart")
 	}
 }
+
+func TestRelationshipDetailPreservesPillarOwners(t *testing.T) {
+	doc := New()
+	doc.Add("bazi_hepan", `{"日主互见":{"说明":["对方为你的劫财"],"五行生克":"比和"},"年柱之间":[{"位置":[{"柱":"你年柱","字":"巳"},{"柱":"对方年柱","字":"申"}],"类型":"六合","说明":"巳申六合化水"}]}`)
+	if len(doc.Blocks) != 2 || doc.Blocks[1].Rows[0][0] != "你年柱巳、对方年柱申" {
+		t.Fatal(doc.Blocks)
+	}
+}

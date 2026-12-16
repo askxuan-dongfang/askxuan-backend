@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/askxuan/ai-service/internal/knowledge"
+	"github.com/askxuan/ai-service/internal/logic"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/common"
 	"github.com/zeromicro/go-zero/rest"
@@ -114,7 +115,21 @@ func referenceHandler(s *svc.ServiceContext, kind, action string) http.HandlerFu
 			req.Entry.Owner = owner
 			if kind == "memory" {
 				req.Entry.Source = "本人确认"
-				req.Entry.Locator = "用户维护的跨会话记忆"
+				if strings.HasPrefix(req.Entry.Locator, "report:") {
+					id, e := strconv.ParseInt(strings.TrimPrefix(req.Entry.Locator, "report:"), 10, 64)
+					if e != nil || id <= 0 {
+						common.JsonError(w, common.ErrParam)
+						return
+					}
+					report, e := logic.ReportGet(r.Context(), s, owner, id)
+					if e != nil || !report.Unlocked {
+						common.JsonError(w, common.ErrForbidden)
+						return
+					}
+					req.Entry.Locator = "report:" + strconv.FormatInt(id, 10)
+				} else {
+					req.Entry.Locator = "用户维护的跨会话记忆"
+				}
 			}
 			v, e := s.Knowledge.Save(r.Context(), req.Entry)
 			finish(v, e)

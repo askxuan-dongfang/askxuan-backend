@@ -359,6 +359,7 @@ services:
       AI_AGENT_OPERATIONS_ENABLED: ${AI_AGENT_OPERATIONS_ENABLED:-false}
       AI_MCP_BASE_URL: ${AI_MCP_BASE_URL:-http://taibu-mcp:3001/mcp}
       AI_MCP_TIMEOUT_SECONDS: ${AI_MCP_TIMEOUT_SECONDS:-10}
+      AI_TAIBU_V4_ENABLED: ${AI_TAIBU_V4_ENABLED:-false}
     volumes:
       - ./.docker/etc/ai:/app/etc:ro
     depends_on:

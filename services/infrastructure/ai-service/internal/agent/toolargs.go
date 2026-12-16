@@ -13,6 +13,8 @@ var numberPattern = regexp.MustCompile(`^[0-9]{1,6}([ ,，、\t]+[0-9]{1,6}){1,2
 var numberSeparator = regexp.MustCompile(`[ ,，、\t]+`)
 var birthDatePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
+const OverviewTask = "依据所填资料，完整解读本专题"
+
 func BuildToolArguments(skillCode, question, inputJSON string, now time.Time) (string, error) {
 	inputs := map[string]interface{}{}
 	if strings.TrimSpace(inputJSON) != "" {
@@ -93,8 +95,13 @@ func BuildToolArguments(skillCode, question, inputJSON string, now time.Time) (s
 		args = map[string]interface{}{"spreadType": spread, "question": question, "allowReversed": true, "detailLevel": "full"}
 	case "liuyao":
 		method := defaultString(stringValue(inputs["method"]), "auto")
+		target := stringValue(inputs["yongShenTarget"])
+		targets := []string{defaultString(target, inferYongShen(question))}
+		if target == "all" || (question == OverviewTask && target == "") {
+			targets = []string{"父母", "兄弟", "子孙", "妻财", "官鬼"}
+		}
 		args = map[string]interface{}{
-			"question": question, "method": method, "yongShenTargets": []string{defaultString(stringValue(inputs["yongShenTarget"]), inferYongShen(question))},
+			"question": question, "method": method, "yongShenTargets": targets,
 			"date": defaultString(stringValue(inputs["eventTime"]), now.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02T15:04:05")), "detailLevel": "full",
 		}
 		if !oneOf(method, "auto", "time", "number", "select") {

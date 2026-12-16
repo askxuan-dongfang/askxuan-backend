@@ -53,6 +53,18 @@ func runFixture(t *testing.T, input Input, mcp *mcpStub, replies []map[string]an
 		if strings.Contains(string(raw), "private upstream error") {
 			t.Error("upstream secret leaked")
 		}
+		if input.Report != nil && (input.Report.CompareID > 0 || input.Report.Prepared) {
+			for _, value := range []string{"甲方核对点", "乙方核对点"} {
+				if !strings.Contains(string(raw), value) {
+					t.Errorf("model did not receive %s", value)
+				}
+			}
+			for _, schema := range req.Tools {
+				if strings.Contains(string(schema), "read_report") {
+					t.Error("report offered twice")
+				}
+			}
+		}
 		i := int(calls.Add(1)) - 1
 		if i >= len(replies) {
 			t.Error("unexpected model call")
@@ -348,5 +360,21 @@ func TestHarnessSearchThenReadAndDisabledRead(t *testing.T) {
 	in.WebSearch = nil
 	if _, err = runFixture(t, in, &mcpStub{}, []map[string]any{toolCall("read_webpage", `{"url":"https://example.org/book"}`)}); err == nil || reads != 1 {
 		t.Fatal("web reader bypassed per-turn search permission")
+	}
+}
+
+func TestSelectedReportsReachTheFirstTurnTogether(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		in := fixtureInput()
+		in.Report = &Report{Title: "对照", Content: `["甲方核对点","乙方核对点"]`, Prepared: prepared, Calculated: prepared}
+		wantTools := 0
+		if !prepared {
+			in.Report.CompareID = 2
+			wantTools = 1
+		}
+		o, e := runFixture(t, in, &mcpStub{}, []map[string]any{{"role": "assistant", "content": "已分别对照两份资料。"}})
+		if e != nil || o.ModelCalls != 1 || o.ToolCalls != wantTools {
+			t.Errorf("prepared=%v calls=%d tools=%d err=%v", prepared, o.ModelCalls, o.ToolCalls, e)
+		}
 	}
 }

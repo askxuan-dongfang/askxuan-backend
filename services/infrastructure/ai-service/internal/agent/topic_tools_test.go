@@ -159,3 +159,24 @@ func TestDateComparisonRejectsMismatchedAndMalformedEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestCNWorkdayPreferenceIncludesMakeupSaturday(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct{ Arguments map[string]string }
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		date := req.Params.Arguments["date"]
+		schedule := map[string]string{"2026-10-01": "放假", "2026-10-10": "调休上班"}[date]
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{"structuredContent": map[string]any{"基础与个性化坐标": map[string]string{"日期": date, "工作安排": schedule}, "择日宜忌": map[string]any{"宜": []string{}, "忌": []string{}}}}})
+	}))
+	defer srv.Close()
+	c := NewMCPClient(true, srv.URL, 2)
+	v := invokeTopic(t, c, "date_select", `{"targetDate":"2026-10-01","secondDate":"2026-10-10","event":"搬家","weekdayOnly":"workdays_cn"}`)
+	if len(v.Rows) != 1 || v.Rows[0][0] != "2026-10-10" || v.Rows[0][1] != "星期六 · 调休上班" {
+		t.Fatal(v)
+	}
+	if _, e := comparisonDates(map[string]any{"targetDate": "2028-01-01", "weekdayOnly": "workdays_cn"}); e == nil {
+		t.Fatal("unpublished year accepted")
+	}
+}

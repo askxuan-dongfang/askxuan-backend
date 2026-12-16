@@ -185,6 +185,7 @@ func ReportGet(ctx context.Context, s *svc.ServiceContext, user string, id int64
 	if err := s.DB.QueryRowCtx(ctx, &paid, reportCashEntitlementSQL, r.ReportNo, user, r.PriceCents, r.PriceCents); err != nil {
 		return nil, err
 	}
+	r.Question = personalQuestion(r.Title, r.Question)
 	r.Unlocked = r.Status == "ready" && paid > 0
 	r.PointsPrice = 0
 	_ = json.Unmarshal([]byte(r.ChaptersJSON), &r.Chapters)
@@ -212,6 +213,7 @@ func ReportList(ctx context.Context, s *svc.ServiceContext, user string, page in
 	// List never contains paid content or personal structured inputs.
 	err := s.DB.QueryRowsPartialCtx(ctx, &rows, `SELECT id,report_no,user_id,skill_code,title,version,question,'{}' inputs_json,chapters_json,price_cents,points_price,status,summary,'' content,error_message,points_paid,created_at FROM ai_report WHERE user_id=? ORDER BY id DESC LIMIT 20 OFFSET ?`, user, (page-1)*20)
 	for i := range rows {
+		rows[i].Question = personalQuestion(rows[i].Title, rows[i].Question)
 		rows[i].PointsPrice = 0
 		var paid int64
 		if err == nil {
@@ -223,7 +225,7 @@ func ReportList(ctx context.Context, s *svc.ServiceContext, user string, page in
 	return rows, err
 }
 func ReportCreate(ctx context.Context, s *svc.ServiceContext, user string, req ReportRequest) (*Report, error) {
-	if len(req.RequestKey) < 8 || len(req.RequestKey) > 64 || strings.TrimSpace(req.Question) == "" {
+	if len(req.RequestKey) < 8 || len(req.RequestKey) > 64 {
 		return nil, common.ErrParam
 	}
 	var existing int64
@@ -249,6 +251,10 @@ func ReportCreate(ctx context.Context, s *svc.ServiceContext, user string, req R
 	}
 	if !p.Ready {
 		return nil, common.NewBizError(50301, p.ExecutionNote)
+	}
+	req.Question = personalQuestion(p.Title, req.Question)
+	if req.Question == "" && overviewFocus[req.SkillCode] == "" {
+		return nil, common.ErrParam
 	}
 	skill, err := s.SkillModel.FindByCode(ctx, req.SkillCode)
 	if err != nil {

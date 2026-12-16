@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -77,6 +78,29 @@ func (l *MessageSendLogic) Send(req *types.MessageSendReq) (*types.MessageSendRe
 		return nil, common.ErrSystem
 	}
 	inputJSON, err = withWebSearch(l.svcCtx, inputJSON, req.WebSearch)
+	if err != nil {
+		return nil, err
+	}
+	if req.CompareReportID != 0 {
+		if req.CompareReportID < 0 || !l.svcCtx.AIConfig.HarnessEnabled {
+			return nil, common.ErrParamInvalid
+		}
+		primary, e := liveReport(l.ctx, l.svcCtx, session)
+		if e != nil || primary == nil {
+			return nil, common.ErrForbidden
+		}
+		if _, e = comparisonReport(l.ctx, l.svcCtx, session.UserId, primary.ID, req.CompareReportID); e != nil {
+			return nil, e
+		}
+		var fields map[string]any
+		if json.Unmarshal([]byte(inputJSON), &fields) != nil || fields == nil {
+			return nil, common.ErrParamInvalid
+		}
+		fields["_compareReport"] = fmt.Sprint(req.CompareReportID)
+		data, _ := json.Marshal(fields)
+		inputJSON = string(data)
+	}
+	inputJSON, err = attachCharts(l.ctx, l.svcCtx, req.UserId, inputJSON, req.ChartIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"github.com/askxuan/ai-service/internal/reportdoc"
 
 	"github.com/askxuan/ai-service/internal/platformcatalog"
 )
@@ -56,6 +57,7 @@ type AISession struct {
 
 // SessionCreateReq 创建会话请求
 type SessionCreateReq struct {
+	ChartIDs    []int64                `json:"chartIds,optional"`
 	WebSearch   bool                   `json:"webSearch,optional"`
 	Model       string                 `json:"model,optional"`
 	UserId      string                 `json:"userId,optional"`
@@ -98,6 +100,8 @@ type SessionDetailReq struct {
 
 // AIMessage 对话消息
 type AIAgentState struct {
+	Charts          []reportdoc.Block           `json:"charts,omitempty"`
+	MemoryCount     int                         `json:"memoryCount,omitempty"`
 	References      json.RawMessage             `json:"references,omitempty"`
 	Context         json.RawMessage             `json:"context,omitempty"`
 	Runtime         string                      `json:"runtime"`
@@ -176,13 +180,15 @@ type SessionDeleteReq struct {
 
 // MessageSendReq 发送问事消息请求
 type MessageSendReq struct {
-	WebSearch   bool                   `json:"webSearch,optional"`
-	Model       string                 `json:"model,optional"`
-	Id          int64                  `path:"id"` // 会话 ID
-	UserId      string                 `json:"userId,optional"`
-	Content     string                 `json:"content"`
-	Inputs      map[string]interface{} `json:"inputs,optional"`
-	Attachments []AIImageAttachment    `json:"attachments,optional"`
+	ChartIDs        []int64                `json:"chartIds,optional"`
+	CompareReportID int64                  `json:"compareReportId,optional"`
+	WebSearch       bool                   `json:"webSearch,optional"`
+	Model           string                 `json:"model,optional"`
+	Id              int64                  `path:"id"` // 会话 ID
+	UserId          string                 `json:"userId,optional"`
+	Content         string                 `json:"content"`
+	Inputs          map[string]interface{} `json:"inputs,optional"`
+	Attachments     []AIImageAttachment    `json:"attachments,optional"`
 }
 
 // MessageSendResp 发送消息响应（异步处理，返回受理状态）
