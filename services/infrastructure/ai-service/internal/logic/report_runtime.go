@@ -431,7 +431,20 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 	// the published agent's model, or the immutable provider/settings snapshot.
 	req := provider.Request{Model: selected, SessionID: fmt.Sprintf("askxuan-report-%d", r.ID), MaxTokens: output, ThinkingEnabled: true, ReasoningEffort: "low", JSONMode: true}
 	phase = "model_init"
-	chat, err := provider.NewEinoModel(ctx, s.Provider, req)
+	writing := req
+	if overview && r.SkillCode == "ziwei" {
+		// Flash exhausted the 16k answer budget before emitting any JSON on a
+		// full chart. Supply the computed links and reserve thinking for review.
+		_, route, resolveErr := provider.ResolveProvider(ctx, s.Provider, req)
+		if resolveErr != nil {
+			return empty, doc, usage, resolveErr
+		}
+		if route.Model == "deepseek-flash" {
+			writing.ThinkingEnabled = false
+			writing.ReasoningEffort = ""
+		}
+	}
+	chat, err := provider.NewEinoModel(ctx, s.Provider, writing)
 	if err != nil {
 		return empty, doc, usage, err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -178,5 +179,85 @@ func TestConcurrentReportRetriesCannotReclaimAnActiveTenMinuteJob(t *testing.T) 
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestZiweiFlashOverviewSharesNatalLinksWithoutChangingChat(t *testing.T) {
+	// Exercise the actual model registry. Its platform id is not the wire model.
+	text := "## 总览\n看清十二宫之间的配合。\n## 分宫解读\n"
+	for _, title := range planOverview("ziwei", nil).sections {
+		text += "### " + title + "\n" + title + "这里用一段独立合成文字验证写作和审读的数据传递，解释本宫和对宫之间的牵制。\n"
+	}
+	text += "## 综合对照\n根据每个宫位的实际联系复查。"
+	body, _ := json.Marshal(reportBody{Summary: "合成盘面核对十二宫的联系以及写作和审读使用的不同配置。", Content: text})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			fmt.Fprint(w, `{"data":[{"id":"original-chat"}]}`)
+			return
+		}
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		raw, _ := json.Marshal(request["messages"])
+		if request["model"] != "deepseek-flash" || !strings.Contains(string(raw), "本命逐宫关系") || !strings.Contains(string(raw), "三合宫") {
+			t.Error("wrong model or missing natal geometry")
+		}
+		thinking, _ := request["thinking"].(map[string]any)
+		if isReportCalibrationFixtureRequest(request) {
+			if thinking["type"] != "enabled" || request["reasoning_effort"] != "high" {
+				t.Error("critic lost its reasoning policy")
+			}
+			writeReportCalibrationFixture(w, `{"issues":[]}`)
+			return
+		}
+		if thinking["type"] != "disabled" || request["reasoning_effort"] != nil {
+			t.Error("writer must reserve the budget for the report")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", string(body))
+	}))
+	defer server.Close()
+	fixture, err := os.ReadFile("../reportdoc/testdata/synthetic.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]json.RawMessage
+	if err = json.Unmarshal(fixture, &result); err != nil {
+		t.Fatal(err)
+	}
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Params struct{ Name string } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		raw := result["ziwei"]
+		if req.Params.Name == "ziwei_horoscope" {
+			raw = json.RawMessage(`{"运限叠宫":[{"层次":"流年","落入本命宫位":"命宫"}]}`)
+		}
+		fmt.Fprintf(w, `{"result":{"structuredContent":%s}}`, raw)
+	}))
+	defer mcp.Close()
+	db, mock, _ := sqlmock.New()
+	defer db.Close()
+	for _, stage := range []string{"checking", "calculating", "writing"} {
+		mock.ExpectExec("UPDATE ai_report SET generation_stage").WithArgs(stage, int64(1)).WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	primary := provider.NewOpenAICompatible(server.URL, "fixture", "original-chat", "")
+	flash := provider.NewOpenAICompatible(server.URL, "fixture", "deepseek-flash", "")
+	registry := provider.NewRegistry(primary, nil, []provider.RegisteredRoute{{Option: provider.ModelOption{ID: "registered-flash", ContextWindow: 1048576, MaxOutputTokens: 32768}, Provider: flash, Model: "deepseek-flash"}}, "original-chat", "")
+	skills := reportSkills{}
+	for _, code := range []string{"ziwei", "ziwei_horoscope"} {
+		skills = append(skills, &model.AISkill{Code: code, Name: code, Status: "enabled", InputSchema: reportToolSchema(code), ToolConfig: `{"enabled":true,"server":"taibu","tool":"` + code + `"}`})
+	}
+	s := &svc.ServiceContext{Provider: registry, Models: provider.NewCatalog(registry), Guard: agent.NewGuard(20000, nil), SkillModel: skills, DB: sqlx.NewSqlConnFromDB(db), MCP: agent.NewMCPClient(true, mcp.URL, 5)}
+	s.AIConfig.ReportModel = "registered-flash"
+	s.AIConfig.ContextWindow = 1048576
+	report := &Report{ID: 1, SkillCode: "ziwei", InputsJSON: `{"calendarType":"solar","birthDate":"1990-01-02","birthTime":"08:30","gender":"male","targetDate":"2026-10-26"}`, ChaptersJSON: `["总览","分宫解读","综合对照"]`}
+	got, doc, usage, e := executeReport(context.Background(), s, report)
+	if e != nil || doc.ModelCalls != 2 || got.Content != text || usage.Model != "registered-flash" || registry.Model() != "original-chat" {
+		t.Fatalf("unexpected overview result: err=%v calls=%d model=%s", e, doc.ModelCalls, usage.Model)
 	}
 }
