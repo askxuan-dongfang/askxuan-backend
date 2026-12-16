@@ -104,8 +104,20 @@ func GuidedInputSchema(code, raw string) string {
 			}
 		case "yongShenTarget":
 			if code == "liuyao" {
-				f["label"] = "这次主要关心什么"
-				help = "选择最贴近问题的一项；具体人物、背景和期待在下一步说明。"
+				f["label"] = "解卦范围"
+				f["helpText"] = "综合解读会兼看五类六亲。若有明确关注，也可以只选其中一项。"
+				options, _ := f["options"].([]interface{})
+				found := false
+				for _, option := range options {
+					if item, ok := option.(map[string]any); ok && item["value"] == "all" {
+						found = true
+						break
+					}
+				}
+				if !found {
+					f["options"] = append([]any{map[string]any{"value": "all", "label": "综合解读"}}, options...)
+				}
+				initial = "all"
 				descriptions = map[string]string{"官鬼": "工作、求职、职责与规则", "妻财": "收入、支出与资源安排", "子孙": "成果、身心状态与生活感受", "父母": "学习、考试、合同与长辈", "兄弟": "伙伴关系、竞争与协作"}
 			}
 		case "eventTime":

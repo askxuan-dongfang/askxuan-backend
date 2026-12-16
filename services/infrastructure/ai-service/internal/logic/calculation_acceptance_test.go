@@ -119,6 +119,10 @@ func TestSyntheticCalculationReport(t *testing.T) {
 			continue
 		}
 		t.Run(req.code, func(t *testing.T) {
+			overview := os.Getenv("WX_REPORT_MODE") == "overview"
+			if overview {
+				req.question = ""
+			}
 			index := slices.IndexFunc(products, func(p ReportProduct) bool { return p.Code == req.code })
 			if index < 0 || !products[index].Ready {
 				t.Fatal("topic not ready")
@@ -135,10 +139,26 @@ func TestSyntheticCalculationReport(t *testing.T) {
 			if json.Unmarshal([]byte(req.params), &facts) != nil {
 				t.Fatal("invalid fixture")
 			}
+			if overview && req.code == "liuyao" {
+				facts["yongShenTarget"] = "all"
+			}
 			if _, e = s.Guard.Validate(form, req.question, facts); e != nil {
 				t.Fatalf("fixture validation %v", e)
 			}
 			profile := *s
+			replay := os.Getenv("WX_OVERVIEW_REPLAY")
+			if replay != "" {
+				if !overview {
+					t.Fatal("fixture transport requires overview mode")
+				}
+				// Actual configured topic, form, calculations and renderer; only the two
+				// model endpoints use an explicitly labelled, local synthetic response.
+				fixture := overviewReplay(t, req.code, replay)
+				profile.Provider = fixture
+				profile.Models = provider.NewCatalog(fixture)
+				profile.AIConfig.ReportModel = "fixture-vision"
+				profile.AgentDefaultModel = "fixture-vision"
+			}
 			if req.code == "face_palm" {
 				photo, e := os.ReadFile(os.Getenv("WX_PALM"))
 				if e != nil {
@@ -163,7 +183,7 @@ func TestSyntheticCalculationReport(t *testing.T) {
 				mock.ExpectExec("UPDATE ai_report SET generation_stage").WithArgs(name, id).WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			profile.DB = sqlx.NewSqlConnFromDB(stages)
-			r := &Report{ID: id, SkillCode: req.code, Question: req.question, InputsJSON: string(encoded), ChaptersJSON: products[index].ChaptersJSON}
+			r := &Report{ID: id, SkillCode: req.code, Title: products[index].Title, Question: req.question, InputsJSON: string(encoded), ChaptersJSON: products[index].ChaptersJSON}
 			runCtx, cancel := context.WithTimeout(ctx, reportExecutionTimeout(profile.AIConfig.TaskTimeoutSeconds))
 			defer cancel()
 			body, doc, usage, e := executeReport(runCtx, &profile, r)
@@ -191,10 +211,19 @@ func TestSyntheticCalculationReport(t *testing.T) {
 				}
 				t.Fatal("generation failed")
 			}
-			if e := validateAnalysis(body.Content); e != nil {
+			if overview {
+				plan := planOverview(r.SkillCode, doc.Blocks)
+				if len(plan.sections) == 0 {
+					t.Fatal("missing overview plan")
+				}
+				if e := plan.validate(body.Content); e != nil {
+					t.Fatal(e)
+				}
+				t.Logf("complete overview sections=%d", len(plan.sections))
+			} else if e := validateAnalysis(body.Content); e != nil {
 				t.Fatal(e)
 			}
-			if !validReportBody(body) || s.Guard.ValidateOutput(body.Summary+body.Content) != nil || usage.CompletionTokens == 0 || usage.Model == "mock" {
+			if !validReportBody(body) || s.Guard.ValidateOutput(body.Summary+body.Content) != nil || usage.CompletionTokens == 0 || usage.Model == "mock" || (replay == "" && usage.Model == "fixture-vision") {
 				t.Fatal("real report quality check failed")
 			}
 			if req.want != "" && !slices.Contains(tools, req.want) {
@@ -207,7 +236,7 @@ func TestSyntheticCalculationReport(t *testing.T) {
 				t.Fatal(e)
 			}
 			// Save synthetic questions and public charts only, never provider data or raw traces.
-			if dest := os.Getenv("WX_SYNTHETIC_OUT"); dest != "" {
+			if dest := os.Getenv("WX_SYNTHETIC_OUT"); dest != "" && replay == "" {
 				data, _ := json.Marshal(map[string]any{"code": r.SkillCode, "title": products[index].Title, "question": req.question, "summary": body.Summary, "content": body.Content, "blocks": doc.Blocks})
 				if err := os.WriteFile(filepath.Join(dest, fmt.Sprint(req.code, ".json")), data, 0600); err != nil {
 					t.Fatal(err)
@@ -227,4 +256,53 @@ func reportTestFailure(t *testing.T, e error) {
 	}
 	marker := regexp.MustCompile(`(?i)status(?: code|_code)?[ =:]+[45][0-9]{2}|rate limit|quota|insufficient balance|deadline exceeded|empty content|exhausted|context length|model call limit|connection reset|context budget|reasoning budget`).FindString(e.Error())
 	t.Logf("error_type=%T category=%q", e, marker)
+}
+
+// This test-only transport verifies the contract. It cannot verify model quality
+// or turn a fixture into a real-model acceptance record.
+func overviewReplay(t *testing.T, code, path string) *provider.OpenAICompatible {
+	t.Helper()
+	data, e := os.ReadFile(path)
+	var fixtures map[string]reportBody
+	if e != nil || json.Unmarshal(data, &fixtures) != nil || !validReportBody(fixtures[code]) {
+		t.Fatal("missing overview fixture", code)
+	}
+	t.Log("OFFLINE REPLAY only: no external model call")
+	body, _ := json.Marshal(fixtures[code])
+	p := provider.NewOpenAICompatible("http://overview.invalid", "fixture", "fixture-vision", "fixture-vision")
+	p.SetHTTPClient(&http.Client{Transport: defaultContextTransport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if r.Method == "GET" {
+			fmt.Fprint(w, `{"data":[{"id":"fixture-vision","context_window":1048576,"max_output_tokens":32768}]}`)
+			return w.Result(), nil
+		}
+		var req map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(req["messages"])
+		text := string(raw)
+		if !strings.Contains(text, overviewFocus[code]) || strings.Contains(text, "3至5条事实") {
+			t.Errorf("missing complete reading instructions: %s", code)
+		}
+		if isReportCalibrationFixtureRequest(req) {
+			if !strings.Contains(text, "全专题解读审读") {
+				t.Error("missing overview review")
+			}
+			writeReportCalibrationFixture(w, `{"issues":[]}`)
+		} else {
+			if !strings.Contains(text, "没有附加提问") || strings.Contains(text, "本次关注：") {
+				t.Error("personal question was invented")
+			}
+			if code != "face_palm" && !strings.Contains(text, "以下是平台刚刚完成的本轮计算结果") {
+				t.Error("missing calculated evidence")
+			}
+			delta := map[string]any{"role": "assistant", "content": string(body)}
+			event, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": "stop"}}})
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+		}
+		return w.Result(), nil
+	})})
+	return p
 }

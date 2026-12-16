@@ -38,7 +38,16 @@ func TestReportCreateUsesPublishedFormAndStoresChapters(t *testing.T) {
 	}
 	stopped := errors.New("fixture stops before async execution")
 	req := ReportRequest{SkillCode: "dream", RequestKey: "fixture-key", Question: "整理梦境", Inputs: map[string]any{"dream": "梦见一条道路"}}
-	for _, valid := range []bool{false, true} {
+	for _, tc := range []struct {
+		question, stored string
+		valid            bool
+	}{
+		{"整理梦境", "整理梦境", false}, {"", "", false}, {"整理梦境", "整理梦境", true},
+		{"", "", true}, {" 　", "", true}, {"请围绕梦境生成一份完整专题报告，梳理主要依据与可行建议。", "", true},
+		{"请根据已确认资料生成梦境专题报告，区分计算依据与文化解释，给出行动建议。", "", true},
+	} {
+		req.Question = tc.question
+		valid := tc.valid
 		mock.ExpectQuery("SELECT id FROM ai_report WHERE user_id").WithArgs("fixture-user", req.RequestKey).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 		mock.ExpectQuery("SELECT p.code,p.title,p.subtitle").WillReturnRows(sqlmock.NewRows([]string{"code", "title", "subtitle", "price_cents", "points_price", "chapters_json", "version", "tool_config"}).
 			AddRow("dream", "梦境", "记录", 990, 0, `["原始章节"]`, "3.0", "{}"))
@@ -47,7 +56,7 @@ func TestReportCreateUsesPublishedFormAndStoresChapters(t *testing.T) {
 			req.Inputs["topic_context"] = "Work and sleep"
 			inputs, _ := json.Marshal(req.Inputs)
 			raw, _ := json.Marshal(chapters)
-			mock.ExpectExec("INSERT INTO ai_report").WithArgs(sqlmock.AnyArg(), "fixture-user", req.RequestKey, "dream", "梦境", "3.0@a7", req.Question, string(inputs), string(raw), int64(990), int64(0)).
+			mock.ExpectExec("INSERT INTO ai_report").WithArgs(sqlmock.AnyArg(), "fixture-user", req.RequestKey, "dream", "梦境", "3.0@a7", tc.stored, string(inputs), string(raw), int64(990), int64(0)).
 				WillReturnResult(sqlmock.NewErrorResult(stopped))
 			want = stopped
 		}
