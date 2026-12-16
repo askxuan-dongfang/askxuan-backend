@@ -35,11 +35,11 @@ type ConversationModel interface {
 	ListMessages(ctx context.Context, sessionId int64, page, size int) ([]*AIMessage, int64, error)
 	ListAllMessages(ctx context.Context, sessionId int64) ([]*AIMessage, error)
 	FindMessageForUser(ctx context.Context, sessionId, messageId int64, userId string) (*AIMessage, error)
-	CreateTurn(ctx context.Context, sessionId int64, userId, content, inputJSON, attachmentsJSON, selectedModel string) (int64, error)
+	CreateTurn(ctx context.Context, sessionId, reportID int64, userId, content, inputJSON, attachmentsJSON, selectedModel string) (int64, error)
 	UpdateMessageContent(ctx context.Context, id int64, content string) error
 	CompleteMessage(ctx context.Context, id int64, meta CompletionMeta) error
 	FailMessage(ctx context.Context, id int64, message string) error
-	PrepareRetry(ctx context.Context, sessionId, messageId int64, userId string) (bool, error)
+	PrepareRetry(ctx context.Context, sessionId, messageId, reportID int64, userId string) (bool, error)
 	RecoverPending(ctx context.Context) error
 }
 type conversationModel struct{ conn sqlx.SqlConn }
@@ -70,6 +70,9 @@ func (m *conversationModel) CreateSession(ctx context.Context, userId, skillCode
 		session = &AISession{Id: id, SessionNo: no, UserId: userId, SkillCode: skillCode, SelectionMode: selectionMode, SkillVersion: skillVersion, Title: title, Status: SessionStatusActive}
 		if strings.TrimSpace(question) == "" {
 			return nil
+		}
+		if e = chargeChat(ctx, tx, userId, 0, question, time.Now()); e != nil {
+			return e
 		}
 		if inputJSON == "" {
 			inputJSON = "{}"
@@ -147,7 +150,7 @@ func (m *conversationModel) FindMessageForUser(ctx context.Context, sessionId, m
 	err := m.conn.QueryRowCtx(ctx, &message, "SELECT "+joinedMessageRows+",0 AS tool_trace_count FROM ai_message m JOIN ai_session s ON s.id=m.session_id WHERE m.id=? AND m.session_id=? AND s.user_id=? AND s.status='active'", messageId, sessionId, userId)
 	return &message, err
 }
-func (m *conversationModel) CreateTurn(ctx context.Context, sessionId int64, userId, content, inputJSON, attachmentsJSON, selectedModel string) (pendingId int64, err error) {
+func (m *conversationModel) CreateTurn(ctx context.Context, sessionId, reportID int64, userId, content, inputJSON, attachmentsJSON, selectedModel string) (pendingId int64, err error) {
 	err = m.conn.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 		var s AISession
 		if e := tx.QueryRowCtx(ctx, &s, "SELECT "+sessionRows+" FROM ai_session WHERE id=? FOR UPDATE", sessionId); e != nil {
@@ -158,6 +161,9 @@ func (m *conversationModel) CreateTurn(ctx context.Context, sessionId int64, use
 		}
 		if s.Status != SessionStatusActive {
 			return ErrSessionClosed
+		}
+		if e := chargeChat(ctx, tx, userId, reportID, content, time.Now()); e != nil {
+			return e
 		}
 		if inputJSON == "" {
 			inputJSON = "{}"
@@ -198,13 +204,28 @@ func (m *conversationModel) FailMessage(ctx context.Context, id int64, message s
 	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET status=?,stage='failed',error_message=? WHERE id=? AND role=?", MessageStatusFailed, message, id, RoleAssistant)
 	return err
 }
-func (m *conversationModel) PrepareRetry(ctx context.Context, sessionId, messageId int64, userId string) (bool, error) {
-	res, err := m.conn.ExecCtx(ctx, "UPDATE ai_message m JOIN ai_session s ON s.id=m.session_id SET m.status=?,m.stage='',m.run_id=0,m.error_message='',m.retry_count=m.retry_count+1 WHERE m.id=? AND m.session_id=? AND m.role=? AND m.status=? AND s.user_id=? AND s.status='active'", MessageStatusPending, messageId, sessionId, RoleAssistant, MessageStatusFailed, userId)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+func (m *conversationModel) PrepareRetry(ctx context.Context, sessionId, messageId, reportID int64, userId string) (bool, error) {
+	var accepted bool
+	err := m.conn.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		res, err := tx.ExecCtx(ctx, "UPDATE ai_message m JOIN ai_session s ON s.id=m.session_id SET m.status=?,m.stage='',m.run_id=0,m.error_message='',m.retry_count=m.retry_count+1 WHERE m.id=? AND m.session_id=? AND m.role=? AND m.status=? AND s.user_id=? AND s.status='active'", MessageStatusPending, messageId, sessionId, RoleAssistant, MessageStatusFailed, userId)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		var question string
+		if err = tx.QueryRowCtx(ctx, &question, "SELECT content FROM ai_message WHERE session_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1", sessionId, messageId); err != nil {
+			return err
+		}
+		if err = chargeChat(ctx, tx, userId, reportID, question, time.Now()); err != nil {
+			return err
+		}
+		accepted = true
+		return nil
+	})
+	return accepted && err == nil, err
 }
 func (m *conversationModel) RecoverPending(ctx context.Context) error {
 	_, err := m.conn.ExecCtx(ctx, "UPDATE ai_message SET status=?,error_message='服务重启，点击重试' WHERE role=? AND status=?", MessageStatusFailed, RoleAssistant, MessageStatusPending)

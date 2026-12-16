@@ -211,10 +211,16 @@ type MessageStreamReq struct {
 }
 
 type UsageSummaryReq struct {
-	UserId string `form:"userId,optional"`
+	SessionID int64  `form:"sessionId,optional"`
+	UserId    string `form:"userId,optional"`
 }
 
 type UsageSummaryResp struct {
+	Member          bool  `json:"member"`
+	ReportLimit     int   `json:"reportLimit"`
+	ReportUsed      int   `json:"reportUsed"`
+	FreePaused      bool  `json:"freePaused"`
+	ResetAt         int64 `json:"resetAt"`
 	MinuteRequests  int   `json:"minuteRequests"`
 	MinuteLimit     int   `json:"minuteLimit"`
 	DailyRequests   int   `json:"dailyRequests"`

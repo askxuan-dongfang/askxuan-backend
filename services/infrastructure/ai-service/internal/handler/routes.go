@@ -32,7 +32,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 			next(w, r)
 		})
 		return func(w http.ResponseWriter, r *http.Request) {
-			for _, prefix := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan", "/api/v1/ai/charts", "/api/v1/ai/memory"} {
+			for _, prefix := range []string{"/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/floor-plan", "/api/v1/ai/charts", "/api/v1/ai/memory"} {
 				if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
 					verified(w, r)
 					return
@@ -41,6 +41,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 			next(w, r)
 		}
 	})
+	registerQuota(server, svcCtx)
 	registerReports(server, svcCtx)
 	registerCharts(server, svcCtx)
 	registerReportPrices(server, svcCtx)
@@ -236,6 +237,7 @@ func messageRetryHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 
 func usageSummaryHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		var req types.UsageSummaryReq
 		if err := httpx.Parse(r, &req); err != nil {
 			common.JsonError(w, common.ErrParam)
@@ -353,7 +355,7 @@ func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload
 
 func resolveUserID(r *http.Request, requested string) (string, error) {
 	// Customer-owned AI data must not collide with administrator/master numeric IDs.
-	for _, base := range []string{"/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
+	for _, base := range []string{"/api/v1/ai/usage", "/api/v1/ai/sessions", "/api/v1/ai/reports", "/api/v1/ai/memory", "/api/v1/ai/platform-capabilities"} {
 		if (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) && r.Header.Get("X-User-Type") != "user" {
 			return "", common.ErrRoleForbidden
 		}

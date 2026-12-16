@@ -14,6 +14,7 @@ import (
 	"github.com/askxuan/ai-service/internal/types"
 	"github.com/askxuan/common"
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"strings"
 	"time"
@@ -351,6 +352,14 @@ func generateReport(s *svc.ServiceContext, id int64) {
 		return
 	}
 	body, doc, usage, err := executeReport(ctx, s, &r)
+	if s.UsageModel != nil {
+		audit, finish := context.WithTimeout(context.Background(), 5*time.Second)
+		e := model.RecordSpend(audit, s.DB, "report", model.UsageRecord{UserID: r.UserID, Model: usage.Model, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens})
+		finish()
+		if e != nil {
+			logx.Errorf("报告用量记录失败 id=%d: %v", id, e)
+		}
+	}
 	if err != nil || !validReportBody(body) || s.Guard.ValidateOutput(body.Content+body.Summary) != nil {
 		failureCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()

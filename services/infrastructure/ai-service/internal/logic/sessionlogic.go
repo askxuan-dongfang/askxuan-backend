@@ -95,16 +95,11 @@ func (l *SessionCreateLogic) Create(req *types.SessionCreateReq) (*types.Session
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Question) != "" {
-		if err := l.svcCtx.UsageModel.Acquire(l.ctx, req.UserId, l.svcCtx.AIConfig.MinuteRequestLimit, l.svcCtx.AIConfig.DailyRequestLimit); err != nil {
-			if errors.Is(err, model.ErrQuotaExceeded) {
-				return nil, common.ErrTooManyRequest
-			}
-			return nil, common.ErrSystem
-		}
-	}
 	session, pendingId, err := l.svcCtx.ConversationModel.CreateSession(l.ctx, req.UserId, req.SkillCode, selectionMode, skill.Version, req.Question, inputJSON, attachmentsJSON, selectedModel)
 	if err != nil {
+		if business := quotaError(err); business != nil {
+			return nil, business
+		}
 		l.Errorf("创建AI会话失败: %v", err)
 		return nil, common.ErrSystem
 	}

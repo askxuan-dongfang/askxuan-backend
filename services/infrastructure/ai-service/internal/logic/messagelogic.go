@@ -115,14 +115,15 @@ func (l *MessageSendLogic) Send(req *types.MessageSendReq) (*types.MessageSendRe
 	if err != nil {
 		return nil, err
 	}
-	if err := l.svcCtx.UsageModel.Acquire(l.ctx, req.UserId, l.svcCtx.AIConfig.MinuteRequestLimit, l.svcCtx.AIConfig.DailyRequestLimit); err != nil {
-		if errors.Is(err, model.ErrQuotaExceeded) {
-			return nil, common.ErrTooManyRequest
-		}
-		return nil, common.ErrSystem
-	}
-	pendingId, err := l.svcCtx.ConversationModel.CreateTurn(l.ctx, req.Id, req.UserId, req.Content, inputJSON, attachmentsJSON, selectedModel)
+	reportID, err := chatReportID(l.ctx, l.svcCtx, session)
 	if err != nil {
+		return nil, err
+	}
+	pendingId, err := l.svcCtx.ConversationModel.CreateTurn(l.ctx, req.Id, reportID, req.UserId, req.Content, inputJSON, attachmentsJSON, selectedModel)
+	if err != nil {
+		if business := quotaError(err); business != nil {
+			return nil, business
+		}
 		switch {
 		case errors.Is(err, sqlx.ErrNotFound):
 			return nil, common.ErrSessionNotFound
@@ -218,14 +219,15 @@ func (l *MessageRetryLogic) Retry(req *types.MessageRetryReq) (*types.MessageSen
 	if _, err = selectChatModel(l.ctx, l.svcCtx, req.Id, pending.Model, false, false); err != nil {
 		return nil, err
 	}
-	if err := l.svcCtx.UsageModel.Acquire(l.ctx, req.UserId, l.svcCtx.AIConfig.MinuteRequestLimit, l.svcCtx.AIConfig.DailyRequestLimit); err != nil {
-		if errors.Is(err, model.ErrQuotaExceeded) {
-			return nil, common.ErrTooManyRequest
-		}
-		return nil, common.ErrSystem
-	}
-	ok, err := l.svcCtx.ConversationModel.PrepareRetry(l.ctx, req.Id, req.MessageId, req.UserId)
+	reportID, err := chatReportID(l.ctx, l.svcCtx, session)
 	if err != nil {
+		return nil, err
+	}
+	ok, err := l.svcCtx.ConversationModel.PrepareRetry(l.ctx, req.Id, req.MessageId, reportID, req.UserId)
+	if err != nil {
+		if business := quotaError(err); business != nil {
+			return nil, business
+		}
 		return nil, common.ErrSystem
 	}
 	if !ok {
@@ -233,6 +235,28 @@ func (l *MessageRetryLogic) Retry(req *types.MessageRetryReq) (*types.MessageSen
 	}
 	processAsync(l.svcCtx, req.Id, req.MessageId)
 	return &types.MessageSendResp{SessionId: req.Id, MessageId: req.MessageId, Status: model.MessageStatusPending}, nil
+}
+
+func quotaError(err error) error {
+	switch {
+	case errors.Is(err, model.ErrOffTopic):
+		return common.NewBizError(40001, model.ErrOffTopic.Error())
+	case errors.Is(err, model.ErrChatDay), errors.Is(err, model.ErrChatMinute), errors.Is(err, model.ErrBudgetPaused):
+		return common.NewBizError(40302, err.Error())
+	}
+	return nil
+}
+
+// No report identifier is accepted from the client for free turns.
+func chatReportID(ctx context.Context, s *svc.ServiceContext, session *model.AISession) (int64, error) {
+	r, e := liveReport(ctx, s, session)
+	if e != nil {
+		return 0, common.NewBizError(40301, "关联报告暂不可用于追问，请检查报告状态")
+	}
+	if r == nil {
+		return 0, nil
+	}
+	return r.ID, nil
 }
 
 func processMessage(ctx context.Context, svcCtx *svc.ServiceContext, sessionId, messageId int64) (processErr error) {
@@ -532,13 +556,19 @@ func (l *UsageSummaryLogic) Summary(req *types.UsageSummaryReq) (*types.UsageSum
 	if req.UserId == "" {
 		return nil, common.ErrForbidden
 	}
-	summary, err := l.svcCtx.UsageModel.Summary(l.ctx, req.UserId)
-	if err != nil {
-		return nil, common.ErrSystem
+	var reportID int64
+	if req.SessionID < 0 {
+		return nil, common.ErrParamInvalid
 	}
-	return &types.UsageSummaryResp{
-		MinuteRequests: summary.MinuteRequests, MinuteLimit: l.svcCtx.AIConfig.MinuteRequestLimit,
-		DailyRequests: summary.DailyRequests, DailyLimit: l.svcCtx.AIConfig.DailyRequestLimit,
-		DailyTokens: summary.DailyTokens, DailyCostMicros: summary.DailyCostMicros,
-	}, nil
+	if req.SessionID > 0 {
+		session, e := l.svcCtx.ConversationModel.FindSession(l.ctx, req.SessionID)
+		if e != nil || session.UserId != req.UserId || session.Status != model.SessionStatusActive {
+			return nil, common.ErrForbidden
+		}
+		reportID, e = chatReportID(l.ctx, l.svcCtx, session)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return chatSummary(l.ctx, l.svcCtx.DB, req.UserId, reportID, time.Now())
 }
