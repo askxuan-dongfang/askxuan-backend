@@ -10,13 +10,6 @@ import (
 
 var ErrQuotaExceeded = errors.New("ai quota exceeded")
 
-type UsageSummary struct {
-	MinuteRequests  int
-	DailyRequests   int
-	DailyTokens     int64
-	DailyCostMicros int64
-}
-
 type UsageRecord struct {
 	UserID           string
 	SessionID        int64
@@ -35,7 +28,6 @@ type UsageRecord struct {
 type UsageModel interface {
 	Acquire(ctx context.Context, userID string, minuteLimit, dailyLimit int) error
 	Record(ctx context.Context, record UsageRecord) error
-	Summary(ctx context.Context, userID string) (*UsageSummary, error)
 }
 
 type usageModel struct{ conn sqlx.SqlConn }
@@ -54,8 +46,10 @@ func (m *usageModel) Acquire(ctx context.Context, userID string, minuteLimit, da
 	})
 }
 
+// An upsert takes the write lock immediately. INSERT IGNORE followed by
+// SELECT FOR UPDATE can deadlock on simultaneous requests for the same user.
 func acquireBucket(ctx context.Context, tx sqlx.Session, userID, bucketType string, start time.Time, limit int) error {
-	if _, err := tx.ExecCtx(ctx, "INSERT IGNORE INTO ai_usage_counter(user_id,bucket_type,bucket_start) VALUES(?,?,?)", userID, bucketType, start); err != nil {
+	if _, err := tx.ExecCtx(ctx, "INSERT INTO ai_usage_counter(user_id,bucket_type,bucket_start) VALUES(?,?,?) ON DUPLICATE KEY UPDATE request_count=request_count", userID, bucketType, start); err != nil {
 		return err
 	}
 	var count int
@@ -95,30 +89,13 @@ func (m *usageModel) Record(ctx context.Context, record UsageRecord) error {
 		if err != nil {
 			return err
 		}
+		if err = RecordSpend(ctx, tx, "chat", record); err != nil {
+			return err
+		}
 		tokenDelta := totalTokens - previous.TotalTokens
 		costDelta := record.CostMicros - previous.CostMicros
 		_, err = tx.ExecCtx(ctx, `UPDATE ai_usage_counter SET total_tokens=GREATEST(0,total_tokens+?),cost_micros=GREATEST(0,cost_micros+?)
 			WHERE user_id=? AND bucket_type='day' AND bucket_start=?`, tokenDelta, costDelta, record.UserID, day)
 		return err
 	})
-}
-
-func (m *usageModel) Summary(ctx context.Context, userID string) (*UsageSummary, error) {
-	now := time.Now()
-	minute := now.Truncate(time.Minute)
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	result := &UsageSummary{}
-	if err := m.conn.QueryRowCtx(ctx, &result.MinuteRequests, "SELECT COALESCE(MAX(request_count),0) FROM ai_usage_counter WHERE user_id=? AND bucket_type='minute' AND bucket_start=?", userID, minute); err != nil {
-		return nil, err
-	}
-	var row struct {
-		Requests int   `db:"request_count"`
-		Tokens   int64 `db:"total_tokens"`
-		Cost     int64 `db:"cost_micros"`
-	}
-	if err := m.conn.QueryRowCtx(ctx, &row, "SELECT COALESCE(MAX(request_count),0) request_count,COALESCE(MAX(total_tokens),0) total_tokens,COALESCE(MAX(cost_micros),0) cost_micros FROM ai_usage_counter WHERE user_id=? AND bucket_type='day' AND bucket_start=?", userID, day); err != nil {
-		return nil, err
-	}
-	result.DailyRequests, result.DailyTokens, result.DailyCostMicros = row.Requests, row.Tokens, row.Cost
-	return result, nil
 }

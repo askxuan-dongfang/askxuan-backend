@@ -18,6 +18,9 @@ func RecordAuxiliaryUsage(ctx context.Context, db sqlx.SqlConn, id string, r Usa
 		if e != nil || n == 0 {
 			return e
 		}
+		if e = RecordSpend(ctx, tx, "vision", r); e != nil {
+			return e
+		}
 		_, e = tx.ExecCtx(ctx, `UPDATE ai_usage_counter SET total_tokens=total_tokens+?,cost_micros=cost_micros+? WHERE user_id=? AND bucket_type='day' AND bucket_start=?`, r.PromptTokens+r.CompletionTokens, r.CostMicros, r.UserID, day)
 		return e
 	})

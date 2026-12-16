@@ -14,6 +14,8 @@ func TestAuxiliaryUsageIdempotent(t *testing.T) {
 		m.ExpectBegin()
 		m.ExpectExec("INSERT IGNORE INTO ai_aux_usage_log").WillReturnResult(sqlmock.NewResult(0, affected))
 		if affected == 1 {
+			expectPolicy(m)
+			m.ExpectExec("INSERT INTO ai_quota_spend").WillReturnResult(sqlmock.NewResult(0, 1))
 			m.ExpectExec("UPDATE ai_usage_counter").WithArgs(30, int64(7), "17", sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 		}
 		m.ExpectCommit()

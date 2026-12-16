@@ -156,7 +156,7 @@ func ChartSave(ctx context.Context, s *svc.ServiceContext, user string, req Char
 		if e != nil || args == "" {
 			return Chart{}, common.NewBizError(40001, "请核对排盘资料和时间")
 		}
-		if e = s.UsageModel.Acquire(ctx, user, s.AIConfig.MinuteRequestLimit, s.AIConfig.DailyRequestLimit); e != nil {
+		if e = model.AcquireChart(ctx, s.DB, user); e != nil {
 			return Chart{}, common.ErrTooManyRequest
 		}
 		m := &reportMCP{s: s, cache: map[string]string{}, doc: reportdoc.New()}

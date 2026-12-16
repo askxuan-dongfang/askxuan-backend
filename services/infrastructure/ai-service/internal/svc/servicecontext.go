@@ -59,7 +59,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		panic(err)
 	}
 	sqlx.DisableLog()
-	db := sqlx.NewMysql(c.MySQL.DataSource)
+	db := sqlx.NewMysql(c.MySQL.DataSource, sqlx.WithAcceptable(model.QuotaRejection))
 	runtimeAI := c.AI.Runtime()
 	manager, err := settings.New(runtimeAI, os.Getenv("AI_SETTINGS_DIR"), os.Getenv("AI_SETTINGS_ENCRYPTION_KEY"))
 	if err != nil {
