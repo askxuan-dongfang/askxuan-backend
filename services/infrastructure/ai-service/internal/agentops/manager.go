@@ -112,6 +112,9 @@ func (m *Manager) Workspace(ctx context.Context) (Workspace, error) {
 	return w, err
 }
 func (m *Manager) Save(ctx context.Context, revision int64, c Config, actor string) error {
+	if !m.LiveEnabled {
+		return invalid("用户端尚未启用助手配置，未保存更改")
+	}
 	catalog, err := m.Skills.List(ctx, "")
 	if err != nil {
 		return ErrUnavailable
@@ -138,55 +141,73 @@ func (m *Manager) Save(ctx context.Context, revision int64, c Config, actor stri
 			}
 		}
 	}
+	if err = m.checkAssistant(ctx, &f); err != nil {
+		return err
+	}
+	f.SavedEngine = m.RuntimeMode
+	if f.SavedEngine == "" {
+		f.SavedEngine = "classic"
+	}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return ErrUnavailable
+	}
+	return m.Repo.Save(ctx, revision, string(raw), actor)
+}
+
+// A save checks dependencies but never starts a model run or evaluation.
+func (m *Manager) checkAssistant(ctx context.Context, f *Frozen) error {
 	snap, _ := m.Snapshot()
-	selected, err := snap.Models.Select(ctx, c.Model, false)
+	if f.Config.WebSearchEnabled && !snap.Config.WebSearch.Ready() {
+		return invalid("请先配置联网搜索，或关闭联网后保存")
+	}
+	selected, err := snap.Models.Select(ctx, f.Config.Model, false)
 	if err != nil {
 		return invalid("所选模型未开放或暂不可用")
 	}
+	f.Config.Model = selected
 	if m.ValidateRetrieval != nil {
-		if e := m.ValidateRetrieval(ctx, c.Retrieval, c.KnowledgeBaseIDs); e != nil {
+		if err = m.ValidateRetrieval(ctx, f.Config.Retrieval, f.Config.KnowledgeBaseIDs); err != nil {
 			return invalid("检索模型、图谱服务或知识库绑定不可用，请检查后再保存")
 		}
 	}
-	f.Config.Model = selected
-	raw, _ := json.Marshal(f)
-	return m.Repo.Save(ctx, revision, string(raw), actor)
+	return nil
 }
-func (m *Manager) Publish(ctx context.Context, revision int64, actor, note string) (int64, error) {
-	if strings.TrimSpace(note) == "" || len([]rune(note)) > 500 {
-		return 0, invalid("请填写 1 至 500 字发布说明")
+
+func (m *Manager) Rollback(ctx context.Context, revision, version int64, actor, note string) error {
+	if !m.LiveEnabled {
+		return invalid("用户端尚未启用助手配置，未恢复更改")
 	}
-	s, err := m.Repo.State(ctx)
-	if err != nil {
-		return 0, ErrUnavailable
+	if version < 0 || len([]rune(note)) > 500 {
+		return invalid("请检查要恢复的配置")
 	}
-	if s.Revision != revision {
-		return 0, ErrConflict
-	}
-	f, err := Decode(s.Draft)
-	if err != nil {
-		return 0, ErrUntested
-	}
-	snap, pr := m.Snapshot()
-	if f.Config.WebSearchEnabled && !snap.Config.WebSearch.Ready() {
-		return 0, invalid("联网搜索未配置，无法发布启用联网的版本")
-	}
-	if _, err = snap.Models.Select(ctx, f.Config.Model, false); err != nil {
-		return 0, invalid("所选模型已不可用，请调整并重新调试")
-	}
-	if m.ValidateRetrieval != nil {
-		if e := m.ValidateRetrieval(ctx, f.Config.Retrieval, f.Config.KnowledgeBaseIDs); e != nil {
-			return 0, invalid("检索依赖已变化或不可用，请重新调试")
+	if version > 0 {
+		v, err := m.Repo.Version(ctx, version)
+		if err != nil {
+			return ErrUnavailable
+		}
+		f, err := m.readActive(v.Definition)
+		if err != nil {
+			return err
+		}
+		if err = m.checkAssistant(ctx, &f); err != nil {
+			return err
 		}
 	}
-	return m.Repo.Publish(ctx, revision, pr, actor, note)
-}
-func (m *Manager) Rollback(ctx context.Context, revision, version int64, actor, note string) error {
-	if version < 0 || strings.TrimSpace(note) == "" || len([]rune(note)) > 500 {
-		return invalid("请填写回滚版本与说明")
+	if strings.TrimSpace(note) == "" {
+		note = "恢复历史配置"
 	}
 	return m.Repo.Rollback(ctx, revision, version, actor, note)
 }
+
+func (m *Manager) readActive(raw string) (Frozen, error) {
+	f, err := Decode(raw)
+	if err == nil && m.RuntimeMode == "harness" && f.SavedEngine != "harness" && (f.Approval == nil || f.Approval.Engine != "harness") {
+		return Frozen{}, ErrUntested
+	}
+	return f, err
+}
+
 func (m *Manager) Active(ctx context.Context) (*Frozen, int64, error) { return m.ActiveFor(ctx, "") }
 func (m *Manager) ActiveFor(ctx context.Context, subject string) (*Frozen, int64, error) {
 	if !m.LiveEnabled {
@@ -208,10 +229,7 @@ func (m *Manager) ActiveFor(ctx context.Context, subject string) (*Frozen, int64
 	if err != nil {
 		return nil, 0, ErrUnavailable
 	}
-	f, err := Decode(v.Definition)
-	if err == nil && m.RuntimeMode == "harness" && (f.Approval == nil || f.Approval.Engine != "harness") {
-		return nil, 0, ErrUntested
-	}
+	f, err := m.readActive(v.Definition)
 	return &f, v.ID, err
 }
 
@@ -235,7 +253,7 @@ func (m *Manager) StartDebug(ctx context.Context, actor string, req DebugRequest
 		return DebugRun{}, ErrConflict
 	}
 	if s.Draft == "" {
-		return DebugRun{}, invalid("请先保存草稿")
+		return DebugRun{}, invalid("请先保存配置")
 	}
 	f, err := Decode(s.Draft)
 	if err != nil {
@@ -449,10 +467,10 @@ func (m *Manager) execute(t *debugTask, interrupt, reply string) {
 		persist()
 	}
 	event := func(stage, label string) { record(Event{Stage: stage, Label: label}) }
-	event("accepted", "已固定草稿与模型配置")
+	event("accepted", "已读取助手与模型配置")
 	var err error
 	if d.Kind == "harness" {
-		event("running", "已加载草稿的技能与检索策略")
+		event("running", "已加载技能与检索策略")
 		err = m.liveExecution(ctx, t, &d, askagent.Hooks{
 			Stage: func(stage string) error {
 				label := stage

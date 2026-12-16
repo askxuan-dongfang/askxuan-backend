@@ -128,9 +128,6 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if e != nil || w.Tested || w.ActiveVersion != 0 {
 		t.Fatalf("initial workspace: %+v %v", w, e)
 	}
-	if _, e = m.Publish(ctx, 0, "1", "without test"); !errors.Is(e, ErrUntested) {
-		t.Fatal("untested draft published", e)
-	}
 	w.Draft.Evaluation = []EvaluationCase{{ID: "general-normal", Name: "日常正常回答", SkillCode: "general", Question: "合成测试问题", Inputs: map[string]any{}, MinChars: 20}}
 	var success, conflict atomic.Int32
 	var wg sync.WaitGroup
@@ -156,8 +153,17 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = repo.Publish(ctx, s.Revision, 0, "1", "unverified"); !errors.Is(e, ErrUntested) {
-		t.Fatal("repository bypassed test gate", e)
+	active, version, e := m.ActiveFor(ctx, "user-a")
+	if e != nil || active == nil || version == 0 || active.Approval != nil || active.Config.Name != w.Draft.Name {
+		t.Fatal("save not live before evaluation", e)
+	}
+	savedVersion := version
+	rollout, e := repo.Rollout(ctx)
+	if e != nil || rollout.VersionID != version || rollout.StableVersion != version || rollout.Percentage != 100 {
+		t.Fatal("save did not reach all users", rollout, e)
+	}
+	if _, other, e := m.ActiveFor(ctx, "user-b"); e != nil || other != version {
+		t.Fatal("different user did not receive the same configuration", e)
 	}
 	d, e := m.StartDebug(ctx, "1", DebugRequest{Revision: s.Revision, Kind: "classic", SkillCode: "general", Question: "合成测试问题", Inputs: map[string]any{}})
 	if e != nil {
@@ -177,11 +183,8 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if d.Status != "completed" || d.PromptTokens == nil || len(d.Events) < 3 {
 		t.Fatalf("debug did not finish: %+v", d)
 	}
-	if _, e = repo.Publish(ctx, s.Revision, 1, "1", "provider changed"); !errors.Is(e, ErrUntested) {
-		t.Fatal("test from another provider revision accepted", e)
-	}
-	if _, e = m.Publish(ctx, s.Revision, "1", "single debug is insufficient"); !errors.Is(e, ErrUntested) {
-		t.Fatal("single debug bypassed suite", e)
+	if tested, e := repo.Tested(ctx, s.Revision, 0); e != nil || tested {
+		t.Fatal("single debug was recorded as a passed evaluation", e)
 	}
 	ev, e := m.StartEvaluation(ctx, s.Revision, "1")
 	if e != nil {
@@ -201,49 +204,12 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if ev.Status != "passed" {
 		t.Fatalf("suite failed: %+v", ev)
 	}
-	if _, e = repo.Publish(ctx, s.Revision, 1, "1", "wrong provider"); !errors.Is(e, ErrUntested) {
-		t.Fatal("provider gate", e)
+	if tested, e := repo.Tested(ctx, s.Revision, 1); e != nil || tested {
+		t.Fatal("evaluation from another provider revision accepted", e)
 	}
-	var versions [2]int64
-	success.Store(0)
-	conflict.Store(0)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			v, err := m.Publish(ctx, s.Revision, "1", "verified version")
-			versions[i] = v
-			if err == nil {
-				success.Add(1)
-			} else if errors.Is(err, ErrConflict) {
-				conflict.Add(1)
-			} else {
-				t.Error(err)
-			}
-		}(i)
+	if after, e := repo.State(ctx); e != nil || after.ActiveVersion != savedVersion || after.Revision != s.Revision {
+		t.Fatal("optional evaluation changed live config", e)
 	}
-	wg.Wait()
-	if success.Load() != 1 || conflict.Load() != 1 {
-		t.Fatal("duplicate concurrent publish")
-	}
-	if f, _, e := m.Active(ctx); e != nil || f != nil {
-		t.Fatal("zero percent leaked new release", e)
-	}
-	rollout, e := repo.Rollout(ctx)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = m.SetRollout(ctx, rollout.Revision, 100, "1", "verified rollout"); e != nil {
-		t.Fatal(e)
-	}
-	if e = m.SetRollout(ctx, rollout.Revision, 50, "1", "stale rollout"); !errors.Is(e, ErrConflict) {
-		t.Fatal("stale rollout overwrote latest", e)
-	}
-	active, version, e := m.Active(ctx)
-	if e != nil || active == nil || version <= 0 {
-		t.Fatal("published version not active", e)
-	}
-	savedVersion := version
 	s, _ = repo.State(ctx)
 	c := active.Config
 	c.Instruction = "changed draft"
@@ -251,12 +217,17 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	active2, version2, e := m.Active(ctx)
-	if e != nil || version2 != savedVersion || active2.Config.Instruction == "changed draft" {
-		t.Fatal("draft leaked to live runtime")
+	if e != nil || version2 == savedVersion || active2.Config.Instruction != c.Instruction || active.Config.Instruction == c.Instruction {
+		t.Fatal("save did not immediately replace config or changed a pinned request", e)
 	}
 	s, _ = repo.State(ctx)
-	if _, e = m.Publish(ctx, s.Revision, "1", "stale test"); !errors.Is(e, ErrUntested) {
-		t.Fatal("old test reused for changed draft", e)
+	broken := c
+	broken.WebSearchEnabled = true
+	if e = m.Save(ctx, s.Revision, broken, "1"); e == nil {
+		t.Fatal("missing web search dependency allowed")
+	}
+	if after, e := repo.State(ctx); e != nil || after.ActiveVersion != version2 || after.Revision != s.Revision {
+		t.Fatal("invalid change affected live config", e)
 	}
 	if e = m.Rollback(ctx, s.Revision, 0, "1", "fallback"); e != nil {
 		t.Fatal(e)
@@ -270,7 +241,7 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	w, e = m.Workspace(ctx)
-	if e != nil || len(w.Versions) != 1 || len(w.Audit) != 6 {
+	if e != nil || len(w.Versions) != 2 || len(w.Audit) != 4 || w.Draft.Instruction != active.Config.Instruction || w.Active == nil || w.Active.Instruction != w.Draft.Instruction {
 		t.Fatalf("audit/version integrity: %+v %v", w, e)
 	}
 	// Pending records survive restarts but must not promise resumability without
@@ -326,8 +297,26 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if failed.Status != "failed" {
 		t.Fatal("failed assertion passed", failed)
 	}
-	if _, e = m.Publish(ctx, state.Revision, "1", "bad case"); !errors.Is(e, ErrUntested) {
-		t.Fatal("failed suite published", e)
+	if tested, e := repo.Tested(ctx, state.Revision, 0); e != nil || tested {
+		t.Fatal("failed evaluation marked as passed", e)
+	}
+	if after, e := repo.State(ctx); e != nil || after.ActiveVersion != state.ActiveVersion {
+		t.Fatal("optional evaluation changed active version", e)
+	}
+	// The production engine can activate a configuration without a test suite.
+	m.RuntimeMode = "harness"
+	next := w.Draft
+	next.Instruction = "单一助手，保存后立即生效"
+	next.Evaluation = nil
+	if e = m.Save(ctx, state.Revision, next, "1"); e != nil {
+		t.Fatal(e)
+	}
+	newer, latest, e := m.ActiveFor(ctx, "new-user")
+	if e != nil || latest == state.ActiveVersion || newer == nil || newer.Approval != nil || newer.Config.Instruction != next.Instruction {
+		t.Fatal("harness direct save unavailable", e)
+	}
+	if _, e = m.readActive(state.Draft); !errors.Is(e, ErrUntested) {
+		t.Fatal("legacy incompatible engine not rejected", e)
 	}
 	checkpointLifecycle(t, repo)
 	raw, _ := json.Marshal(w)

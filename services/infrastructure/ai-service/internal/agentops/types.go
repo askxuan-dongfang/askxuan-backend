@@ -17,7 +17,7 @@ import (
 
 var (
 	ErrConflict    = errors.New("配置已变更，请重新加载后操作")
-	ErrUntested    = errors.New("请先运行当前草稿的评测集，全部通过后再发布")
+	ErrUntested    = errors.New("请先保存适用于当前执行引擎的配置")
 	ErrUnavailable = errors.New("智能体管理暂不可用，请确认数据库迁移已完成")
 	ErrExpired     = errors.New("调试已过期或服务已重启，请重新开始")
 )
@@ -59,9 +59,12 @@ func (c *Config) PlatformPolicy() []platformcatalog.CapabilityPolicy {
 
 // Frozen includes the reviewed input/tool contracts, not just editable prompts.
 type Frozen struct {
-	Config   Config              `json:"config"`
-	Skills   []model.AISkill     `json:"skills"`
-	Approval *EvaluationApproval `json:"approval,omitempty"`
+	// Server-only marker for a validated direct save. Legacy evaluated
+	// versions retain their original Approval without inventing a test result.
+	SavedEngine string              `json:"savedEngine,omitempty"`
+	Config      Config              `json:"config"`
+	Skills      []model.AISkill     `json:"skills"`
+	Approval    *EvaluationApproval `json:"approval,omitempty"`
 }
 type State struct {
 	Revision      int64  `db:"revision" json:"revision"`
@@ -169,7 +172,6 @@ type DebugRun struct {
 type Repository interface {
 	State(context.Context) (State, error)
 	Save(context.Context, int64, string, string) error
-	Publish(context.Context, int64, int64, string, string) (int64, error)
 	Rollback(context.Context, int64, int64, string, string) error
 	Version(context.Context, int64) (Version, error)
 	Versions(context.Context) ([]Version, error)
@@ -232,7 +234,7 @@ func Freeze(c Config, catalog []*model.AISkill) (Frozen, error) {
 		s.Status = "disabled"
 		if p.Enabled {
 			if base.Status != model.SkillStatusEnabled {
-				return Frozen{}, invalid("源技能已停用，不能发布启用")
+				return Frozen{}, invalid("源技能已停用，请停用或移除该技能")
 			}
 			s.Status = model.SkillStatusEnabled
 			enabled++
@@ -311,5 +313,5 @@ func (v *SkillView) FindByCode(ctx context.Context, code string) (*model.AISkill
 			return s, nil
 		}
 	}
-	return nil, invalid("技能未纳入当前发布版本")
+	return nil, invalid("当前配置未启用该技能")
 }
