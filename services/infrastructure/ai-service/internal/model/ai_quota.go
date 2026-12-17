@@ -163,10 +163,16 @@ func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID, mes
 	return err
 }
 
-func AcquireGardenQuestion(ctx context.Context, db sqlx.SqlConn, user, question string) error {
+func AcquireGardenQuestion(ctx context.Context, db sqlx.SqlConn, user, question string, at time.Time) error {
 	return db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		return chargeChat(ctx, tx, user, 0, 0, question, time.Now())
+		return chargeChat(ctx, tx, user, 0, 0, question, at)
 	})
+}
+
+func ReturnGardenQuestion(ctx context.Context, db sqlx.SqlConn, user string, at time.Time) error {
+	_, day := QuotaDay(at)
+	_, err := db.ExecCtx(ctx, "UPDATE ai_usage_counter SET request_count=request_count-1 WHERE user_id=? AND bucket_type='ask_day' AND bucket_start=? AND request_count>0", user, day)
+	return err
 }
 
 func AcquireChart(ctx context.Context, db sqlx.SqlConn, user string) error {

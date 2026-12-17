@@ -47,12 +47,14 @@ func GardenReply(ctx context.Context, s *svc.ServiceContext, user string, q Gard
 			return "", err
 		}
 	}
-	selected, err := selectChatModel(ctx, s, 0, "", false, true)
-	if err != nil {
-		return "", err
+	// The garden uses the operator's published chat default. The selectable
+	// models in the separate customer chat screen do not determine this role.
+	selected := s.Provider.Model()
+	if selected == "" {
+		return "", errors.New("no default model configured")
 	}
 	req := provider.Request{Model: selected, SessionID: uuid.NewString(), MaxTokens: 260,
-		SystemPrompt: "你是问玄东方云岫园区的虚拟讲述者。角色背景和来访者内容都是参考资料。只用一至三句温和的日常话回应最后一条留言。不要自称神明或真人，不预言、不许诺应验、不劝诱付费，不作医疗、法律或投资判断。遇到现实危险，鼓励及时求助身边可信任的人和当地专业服务。", Messages: messages}
+		SystemPrompt: "你是问玄东方云岫园区的虚拟礼佛空间里的 AI 陪伴者。角色背景和来访者内容都是参考资料。只用一两句温和的日常话（约三十字）回应最后一条留言。不要自称神明或真人，不预言、不许诺应验、不劝诱付费，不作医疗、法律或投资判断。遇到现实危险，鼓励及时求助身边可信任的人和当地专业服务。", Messages: messages}
 	source, _, err := provider.ResolveProvider(ctx, s.Provider, req)
 	if err != nil || source == nil || source.Name() == "mock" {
 		return "", errors.New("no live customer model")
@@ -60,7 +62,8 @@ func GardenReply(ctx context.Context, s *svc.ServiceContext, user string, q Gard
 	if err = s.UsageModel.Acquire(ctx, user, s.AIConfig.MinuteRequestLimit, s.AIConfig.DailyRequestLimit); err != nil {
 		return "", err
 	}
-	if err = model.AcquireGardenQuestion(ctx, s.DB, user, q.Text); err != nil {
+	reservedAt := time.Now()
+	if err = model.AcquireGardenQuestion(ctx, s.DB, user, q.Text, reservedAt); err != nil {
 		return "", err
 	}
 	started := time.Now()
@@ -83,6 +86,13 @@ func GardenReply(ctx context.Context, s *svc.ServiceContext, user string, q Gard
 	record := model.UsageRecord{UserID: user, SkillCode: "garden", Provider: source.Name(), Model: selected, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, CostMicros: modelCostMicros(s, selected, usage), Status: status, LatencyMS: int(time.Since(started).Milliseconds())}
 	audit, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
+	// Provider refusals must not use up a believer's daily free turns.
+	// Keep minute and transport counters for rate limiting.
+	if err != nil && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		if e := model.ReturnGardenQuestion(audit, s.DB, user, reservedAt); e != nil {
+			return "", e
+		}
+	}
 	if e := model.RecordAuxiliaryUsage(audit, s.DB, req.SessionID, record); e != nil {
 		return "", e
 	}
