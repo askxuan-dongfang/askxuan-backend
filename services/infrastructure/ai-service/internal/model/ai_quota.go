@@ -146,6 +146,10 @@ func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID, mes
 			return err
 		}
 	}
+	// Ephemeral garden replies have no persisted message and cannot spend a purchased credit.
+	if messageID == 0 {
+		return blocked
+	}
 	// A credit is bound only to an accepted assistant message. A single
 	// conditional update cannot let concurrent sessions spend the same one.
 	result, err := tx.ExecCtx(ctx, `UPDATE ai_question_credit SET message_id=?,used_at=CURRENT_TIMESTAMP WHERE user_id=? AND message_id IS NULL ORDER BY id LIMIT 1`, messageID, user)
@@ -156,6 +160,18 @@ func chargeChat(ctx context.Context, tx sqlx.Session, user string, reportID, mes
 	if err == nil && n == 0 {
 		return blocked
 	}
+	return err
+}
+
+func AcquireGardenQuestion(ctx context.Context, db sqlx.SqlConn, user, question string, at time.Time) error {
+	return db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		return chargeChat(ctx, tx, user, 0, 0, question, at)
+	})
+}
+
+func ReturnGardenQuestion(ctx context.Context, db sqlx.SqlConn, user string, at time.Time) error {
+	_, day := QuotaDay(at)
+	_, err := db.ExecCtx(ctx, "UPDATE ai_usage_counter SET request_count=request_count-1 WHERE user_id=? AND bucket_type='ask_day' AND bucket_start=? AND request_count>0", user, day)
 	return err
 }
 
