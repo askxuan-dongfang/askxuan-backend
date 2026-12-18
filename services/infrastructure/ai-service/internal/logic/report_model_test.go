@@ -15,8 +15,10 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/askxuan/ai-service/internal/agent"
+	"github.com/askxuan/ai-service/internal/agentops"
 	"github.com/askxuan/ai-service/internal/model"
 	"github.com/askxuan/ai-service/internal/provider"
+	"github.com/askxuan/ai-service/internal/settings"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
@@ -114,6 +116,19 @@ func TestReportReasoningPolicyAndExhaustionAreRequestLocal(t *testing.T) {
 				}
 			} else if err != nil || got.Content != body.Content || writers.Load() != 1 || reviews.Load() != 1 || doc.ModelCalls != 2 || usage.Model != "deepseek-v4-pro" || usage.PromptTokens != 24 || usage.CompletionTokens != 16 || usage.ReasoningTokens != 8 {
 				t.Fatalf("report profile/accounting incorrect: err=%v writers=%d reviews=%d models=%d usage=%+v", err, writers.Load(), reviews.Load(), doc.ModelCalls, usage)
+			}
+			if !exhausted {
+				// A preview reads the product and runs the real writer/reviewer with no order or customer writes.
+				mock.ExpectQuery("SELECT p.code,p.title").WillReturnRows(sqlmock.NewRows([]string{"code", "title", "subtitle", "price_cents", "points_price", "chapters_json", "version", "tool_config"}).AddRow("fixture-topic", "测试专题", "", 100, 0, r.ChaptersJSON, "1", `{"enabled":false}`))
+				preview := agentops.Frozen{Config: agentops.Config{MaxOutputTokens: 32768}, Skills: []model.AISkill{{Code: "fixture-topic", Status: model.SkillStatusEnabled, InputSchema: `{"fields":[]}`, ToolConfig: `{"enabled":false}`}}}
+				draft := agentops.DebugRun{ID: "trial", Actor: "1", SkillCode: "fixture-topic"}
+				snap := &settings.Snapshot{Config: s.AIConfig, Provider: p, Models: s.Models}
+				snap.Config.MaxInputChars = 20000
+				var stages []string
+				err := PreviewReport(s)(context.Background(), preview, snap, &draft, r.Question, map[string]any{}, "", func(stage, label string) { stages = append(stages, stage) })
+				if err != nil || draft.Result != body.Content || draft.ModelAttempts != 2 || len(draft.Sections) != 3 || len(stages) < 3 {
+					t.Fatalf("preview incomplete: %v stages=%v model calls=%d", err, stages, draft.ModelAttempts)
+				}
 			}
 			if p.Model() != "deepseek-flash" || s.AIConfig.ThinkingEnabled || s.AIConfig.ReasoningEffort != "max" || s.AgentDefaultModel != "published-chat" {
 				t.Fatal("report reasoning policy escaped into ordinary chat configuration")

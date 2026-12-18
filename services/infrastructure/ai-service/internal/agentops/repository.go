@@ -69,7 +69,7 @@ func tested(ctx context.Context, tx sqlx.Session, revision, providerRevision int
 	if len(engine) > 0 {
 		mode = engine[0]
 	}
-	err := tx.QueryRowCtx(ctx, &n, `SELECT COUNT(*) FROM ai_agent_evaluation WHERE revision=? AND provider_revision=? AND status='passed' AND create_time>DATE_SUB(NOW(),INTERVAL 1 DAY)`+engineFilter(mode), revision, providerRevision)
+	err := tx.QueryRowCtx(ctx, &n, `SELECT COUNT(*) FROM ai_agent_evaluation WHERE revision=? AND provider_revision=? AND status='passed' AND JSON_EXTRACT(payload,'$.preview') IS NULL AND create_time>DATE_SUB(NOW(),INTERVAL 1 DAY)`+engineFilter(mode), revision, providerRevision)
 	return n > 0, err
 }
 func (r *SQLRepository) Rollback(ctx context.Context, revision, version int64, actor, note string) error {

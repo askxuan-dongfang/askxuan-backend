@@ -186,6 +186,24 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	if tested, e := repo.Tested(ctx, s.Revision, 0); e != nil || tested {
 		t.Fatal("single debug was recorded as a passed evaluation", e)
 	}
+	trial, err := m.EvaluateConfig(ctx, s.Revision, "1", &w.Draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(4 * time.Second)
+	for trial.Status == "running" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		trial, err = repo.Evaluation(ctx, trial.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if trial.Status != "passed" || !trial.Preview {
+		t.Fatal("preview suite", trial.Status)
+	}
+	if tested, e := repo.Tested(ctx, s.Revision, 0); e != nil || tested {
+		t.Fatal("preview marked live revision as tested", e)
+	}
 	ev, e := m.StartEvaluation(ctx, s.Revision, "1")
 	if e != nil {
 		t.Fatal(e)
@@ -317,6 +335,61 @@ func TestOperationsMySQLLifecycle(t *testing.T) {
 	}
 	if _, e = m.readActive(state.Draft); !errors.Is(e, ErrUntested) {
 		t.Fatal("legacy incompatible engine not rejected", e)
+	}
+	before, err := m.Workspace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := before.Draft
+	candidate.ConversationPolicy = "每次先给一条建议"
+	candidate.BlockedTerms = []string{"试答限制词"}
+	req := DebugRequest{Revision: before.Revision, Kind: "classic", SkillCode: "general", Question: "试答限制词", Inputs: map[string]any{}, Preview: &candidate}
+	if _, err = m.StartDebug(ctx, "1", req); err == nil {
+		t.Fatal("preview ignored new content policy")
+	}
+	req.Question = "合成测试问题"
+	invalid := candidate
+	invalid.Skills = append([]SkillPolicy{}, candidate.Skills...)
+	invalid.Skills = append(invalid.Skills, SkillPolicy{Code: "invalid-skill", Enabled: true, UseTool: true})
+	req.Preview = &invalid
+	if _, err = m.StartDebug(ctx, "1", req); err == nil {
+		t.Fatal("unregistered skill accepted for preview")
+	}
+	req.Preview = &candidate
+	for _, source := range []string{"preview", "live"} {
+		if source == "live" {
+			req.Preview = nil
+			req.UseLive = true
+		}
+		run, err := m.StartDebug(ctx, "1", req)
+		if err != nil {
+			t.Fatal(source, err)
+		}
+		deadline = time.Now().Add(3 * time.Second)
+		for run.Status == "running" && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			run, err = m.Debug(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if run.Status != "completed" || run.Result == "" || run.Source != source || run.LiveVersion != latest {
+			t.Fatalf("unexpected %s: %+v", source, run)
+		}
+	}
+	after, err := m.Workspace(ctx)
+	if err != nil || after.Revision != before.Revision || after.ActiveVersion != latest || len(after.Versions) != len(before.Versions) || after.Active.ConversationPolicy != "" || after.Draft.ConversationPolicy != "" {
+		t.Fatal("preview changed saved configuration", err)
+	}
+	if err = m.Save(ctx, before.Revision, candidate, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.StartDebug(ctx, "1", req); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale comparison accepted", err)
+	}
+	applied, version, err := m.ActiveFor(ctx, "another-user")
+	if err != nil || version == latest || !strings.Contains(applied.Config.Guidance(), candidate.ConversationPolicy) || applied.Config.Guard(500, nil).ValidateOutput("试答限制词") == nil {
+		t.Fatal("saved policies did not take effect", err)
 	}
 	checkpointLifecycle(t, repo)
 	raw, _ := json.Marshal(w)

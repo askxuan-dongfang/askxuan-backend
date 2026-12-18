@@ -34,6 +34,8 @@ type SkillPolicy struct {
 	UseTool bool   `json:"useTool"`
 }
 type Config struct {
+	ConversationPolicy   string                             `json:"conversationPolicy,omitempty"`
+	BlockedTerms         []string                           `json:"blockedTerms,omitempty"`
 	PlatformCapabilities []platformcatalog.CapabilityPolicy `json:"platformCapabilities"`
 	WebSearchEnabled     bool                               `json:"webSearchEnabled"`
 	Retrieval            knowledge.RetrievalPolicy          `json:"retrieval"`
@@ -47,6 +49,18 @@ type Config struct {
 	Skills               []SkillPolicy                      `json:"skills"`
 	Topics               []TopicPolicy                      `json:"topics,omitempty"`
 	Evaluation           []EvaluationCase                   `json:"evaluation"`
+}
+
+// The operator can narrow the service's safety rules, never remove them.
+func (c Config) Guard(maxChars int, mandatory []string) *agent.Guard {
+	terms := append(append([]string(nil), mandatory...), c.BlockedTerms...)
+	return agent.NewGuard(maxChars, terms)
+}
+func (c Config) Guidance() string {
+	if c.ConversationPolicy == "" {
+		return c.Instruction
+	}
+	return c.Instruction + "\n对话策略：" + c.ConversationPolicy
 }
 
 // PlatformPolicy is nil for the original runtime and legacy revisions.
@@ -143,6 +157,11 @@ type DebugKnowledge struct {
 	Citations []DebugCitation        `json:"citations"`
 }
 type DebugRun struct {
+	Source                 string   `json:"source,omitempty"`
+	LiveVersion            int64    `json:"liveVersion,omitempty"`
+	Summary                string   `json:"summary,omitempty"`
+	Sections               []string `json:"sections,omitempty"`
+	ChartTitles            []string `json:"chartTitles,omitempty"`
 	skillToolUsed          bool
 	ID                     string                      `json:"id"`
 	Actor                  string                      `json:"actor"`
@@ -202,6 +221,17 @@ func Freeze(c Config, catalog []*model.AISkill) (Frozen, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Instruction = strings.TrimSpace(c.Instruction)
 	c.Model = strings.TrimSpace(c.Model)
+	c.ConversationPolicy = strings.TrimSpace(c.ConversationPolicy)
+	if len([]rune(c.ConversationPolicy)) > 2000 || len(c.BlockedTerms) > 100 {
+		return Frozen{}, invalid("对话策略最多 2000 字，限制词最多 100 项")
+	}
+	for i, w := range c.BlockedTerms {
+		w = strings.TrimSpace(w)
+		if w == "" || len([]rune(w)) > 50 {
+			return Frozen{}, invalid("限制词每项需填写 1 至 50 字")
+		}
+		c.BlockedTerms[i] = w
+	}
 	if len(c.KnowledgeBaseIDs) > 32 {
 		return Frozen{}, invalid("最多绑定 32 个知识库")
 	}
