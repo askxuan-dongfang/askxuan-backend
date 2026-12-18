@@ -14,7 +14,7 @@ import (
 func registerWallet(server *rest.Server, svcCtx *svc.ServiceContext) {
 	auth := &middleware.AuthConfig{Secret: svcCtx.Config.Auth.AccessSecret}
 	role := &middleware.AdminAuthConfig{AllowedRoles: []string{"customer"}}
-	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/payments/wallet", Handler: auth.AuthFunc(role.AdminAuthFunc(walletHandler(wallet.Store{DB: svcCtx.DB})))})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/payments/records", Handler: auth.AuthFunc(role.AdminAuthFunc(walletHandler(wallet.Store{DB: svcCtx.DB, DefaultMock: svcCtx.Config.Provider == "mock"})))})
 }
 func walletHandler(store wallet.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +26,9 @@ func walletHandler(store wallet.Store) http.HandlerFunc {
 		mode, filter := r.URL.Query().Get("mode"), r.URL.Query().Get("filter")
 		if mode == "" {
 			mode = "channel"
+			if store.DefaultMock {
+				mode = "mock"
+			}
 		}
 		if filter == "" {
 			filter = "all"

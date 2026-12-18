@@ -7,7 +7,10 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
-type Store struct{ DB sqlx.SqlConn }
+type Store struct {
+	DB          sqlx.SqlConn
+	DefaultMock bool
+}
 type Summary struct {
 	PaidCents      int64 `db:"paid" json:"paidCents"`
 	RefundedCents  int64 `db:"refunded" json:"refundedCents"`
@@ -83,6 +86,16 @@ func (s Store) Read(ctx context.Context, user, mode, filter string, page int) (P
 		if err != nil {
 			return out, err
 		}
+		var credited int64
+		for _, r := range out.List[i].Refunds {
+			if r.Status == "success" {
+				credited += r.AmountCents
+			}
+		}
+		if credited > 0 && credited < out.List[i].AmountCents {
+			out.List[i].Status = "partially_refunded"
+		}
+
 	}
 	return out, nil
 }

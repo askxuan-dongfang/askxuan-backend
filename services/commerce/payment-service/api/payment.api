@@ -2,7 +2,7 @@ syntax = "v1"
 
 info (
     title:   "Payment Service"
-    desc:    "问玄东方 支付服务 - 微信/支付宝支付 / 退款 / 对账"
+    desc:    "问玄东方 支付服务 - Stripe 直付与模拟收支 / 退款 / 对账"
     author:  "askxuan"
     version: "v1"
 )
@@ -13,10 +13,10 @@ type (
     Payment {
         Id         int64   `json:"id"`
         PaymentNo  string  `json:"paymentNo"`
-        OrderType  string  `json:"orderType"` // booking/shop_order/diy_order
+        OrderType  string  `json:"orderType"` // booking/consultation/shop_order/diy_order/ai_report
         OrderNo    string  `json:"orderNo"`
         Amount     float64 `json:"amount"`
-        Channel    string  `json:"channel"` // wechat/alipay
+        Channel    string  `json:"channel"` // stripe/mock
         Status     string  `json:"status"` // pending/success/failed/refunding/refunded/closed
         TradeNo    string  `json:"tradeNo,optional"` // 第三方交易号
         CreateTime string  `json:"createTime"`
@@ -37,38 +37,45 @@ type (
 
 type (
     PaymentCreateReq {
-        OrderType string  `json:"orderType"` // booking/shop_order/diy_order
+        OrderType string  `json:"orderType"` // booking/consultation/shop_order/diy_order/ai_report
         OrderNo   string  `json:"orderNo"`
         Amount    float64 `json:"amount"`
-        Channel   string  `json:"channel"` // wechat/alipay
+        Channel   string  `json:"channel"` // stripe/mock
         UserId    string  `json:"userId"`
     }
 
     PaymentCreateResp {
+    Status string `json:"status"`
         Id        int64  `json:"id"`
         PaymentNo string `json:"paymentNo"`
         PayUrl    string `json:"payUrl,optional"` // 支付链接/二维码
     }
 
+    CheckoutReq {
+        OrderType string `json:"orderType"`
+        OrderNo string `json:"orderNo"`
+        Channel string `json:"channel,optional"`
+        ExpectedCents int64 `json:"expectedCents,optional"`
+        QuoteID string `json:"quoteId,optional"`
+        OfferKind string `json:"offerKind,optional"`
+        CouponID int64 `json:"couponId,optional"`
+    }
+
+    CheckoutStatusReq {
+        PaymentNo string `json:"paymentNo"`
+        Cancel bool `json:"cancel,optional"`
+    }
+
+    CheckoutResult {
+        Id int64 `json:"id"`
+        PaymentNo string `json:"paymentNo"`
+        Channel string `json:"channel"`
+        Status string `json:"status"`
+        PayUrl string `json:"payUrl,optional"`
+    }
+
     PaymentQueryReq {
         Id int64 `path:"id"`
-    }
-)
-
-// ==================== 回调接口 ====================
-
-type (
-    CallbackWechatReq {
-        RawBody string `json:"rawBody"`
-    }
-
-    CallbackAlipayReq {
-        RawBody string `json:"rawBody"`
-    }
-
-    CallbackResp {
-        Code string `json:"code"`
-        Msg  string `json:"msg"`
     }
 )
 
@@ -98,6 +105,21 @@ service payment-service {
     @handler paymentCreate
     post / (PaymentCreateReq) returns (PaymentCreateResp)
 
+    @handler checkoutQuote
+    post /checkout/quote (CheckoutReq)
+
+    @handler checkoutReserve
+    post /checkout/reserve (CheckoutReq)
+
+    @handler checkout
+    post /checkout (CheckoutReq) returns (CheckoutResult)
+
+    @handler checkoutStatus
+    post /checkout/status (CheckoutStatusReq) returns (CheckoutResult)
+
+    @handler paymentRecords
+    get /records
+
     @handler paymentQuery
     get /:id (PaymentQueryReq) returns (Payment)
 }
@@ -109,11 +131,9 @@ service payment-service {
     prefix: /api/v1/payments/callback
 )
 service payment-service {
-    @handler callbackWechat
-    post /wechat (CallbackWechatReq) returns (CallbackResp)
-
-    @handler callbackAlipay
-    post /alipay (CallbackAlipayReq) returns (CallbackResp)
+    // Verify the raw request body with Stripe-Signature.
+    @handler stripeCallback
+    post /stripe
 }
 
 // ==================== 内部路由 ====================

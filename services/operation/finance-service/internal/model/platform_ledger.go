@@ -18,6 +18,7 @@ const (
 	LedgerEventConsultationSettlement = "consultation_settlement"
 	LedgerEventRefund                 = "refund"
 	LedgerAccountPlatformCash         = "platform_cash"
+	LedgerAccountGardenIncome         = "garden_income"
 	LedgerAccountCustomerFunds        = "customer_funds_held"
 	LedgerAccountCommission           = "platform_commission"
 	LedgerAccountMasterPayable        = "master_payable"
@@ -136,6 +137,13 @@ func RecordPlatformReceipt(ctx context.Context, receipt PaymentReceipt) error {
 		return scopeErr
 	}
 	ctx = scoped
+	counterparty := LedgerAccountCustomerFunds
+	if receipt.SourceType == "garden_order" {
+		if !isDemoLedger(ctx) {
+			return fmt.Errorf("万象订单仅接受模拟收支")
+		}
+		counterparty = LedgerAccountGardenIncome
+	}
 	receipt.Amount = money(receipt.Amount)
 	return db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		transactionNo := deterministicNo("PAY", receipt.PaymentNo, 64)
@@ -162,7 +170,7 @@ func RecordPlatformReceipt(ctx context.Context, receipt PaymentReceipt) error {
 		if err := insertLedgerEntry(ctx, session, tx.ID, LedgerAccountPlatformCash, "", "debit", receipt.Amount); err != nil {
 			return err
 		}
-		if err := insertLedgerEntry(ctx, session, tx.ID, LedgerAccountCustomerFunds, "", "credit", receipt.Amount); err != nil {
+		if err := insertLedgerEntry(ctx, session, tx.ID, counterparty, "", "credit", receipt.Amount); err != nil {
 			return err
 		}
 		_, err = session.ExecCtx(ctx, financeQuery(ctx, `INSERT INTO finance_log(settlement_id,amount,type,description)
@@ -186,6 +194,13 @@ func RecordPlatformRefund(ctx context.Context, receipt PaymentReceipt) error {
 		return scopeErr
 	}
 	ctx = scoped
+	counterparty := LedgerAccountCustomerFunds
+	if receipt.SourceType == "garden_order" {
+		if !isDemoLedger(ctx) {
+			return fmt.Errorf("万象订单仅接受模拟收支")
+		}
+		counterparty = LedgerAccountGardenIncome
+	}
 	receipt.Amount = money(receipt.Amount)
 	return db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		var original ledgerTransaction
@@ -210,7 +225,7 @@ func RecordPlatformRefund(ctx context.Context, receipt PaymentReceipt) error {
 		if err := session.QueryRowCtx(ctx, &refundTx, financeQuery(ctx, `SELECT id,payment_no,total_amount FROM finance_transaction WHERE source_type=? AND source_no=? AND event_type=? FOR UPDATE`), receipt.SourceType, receipt.SourceNo, LedgerEventRefund); err != nil {
 			return err
 		}
-		if err := insertLedgerEntry(ctx, session, refundTx.ID, LedgerAccountCustomerFunds, "", "debit", receipt.Amount); err != nil {
+		if err := insertLedgerEntry(ctx, session, refundTx.ID, counterparty, "", "debit", receipt.Amount); err != nil {
 			return err
 		}
 		if err := insertLedgerEntry(ctx, session, refundTx.ID, LedgerAccountPlatformCash, "", "credit", receipt.Amount); err != nil {
@@ -267,7 +282,7 @@ func AccrueBookingSettlement(ctx context.Context, booking BookingSettlement) (Bo
 	err = db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if isDemoLedger(ctx) {
 			var status string
-			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel='demo_balance' ORDER BY id DESC LIMIT 1 FOR SHARE`, "booking", booking.BookingID); err != nil {
+			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel IN ('mock','demo_balance') ORDER BY id DESC LIMIT 1 FOR SHARE`, "booking", booking.BookingID); err != nil {
 				return err
 			}
 			if status != "success" {
@@ -376,7 +391,7 @@ func AccrueConsultationSettlement(ctx context.Context, consultation Consultation
 	err = db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if isDemoLedger(ctx) {
 			var status string
-			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel='demo_balance' ORDER BY id DESC LIMIT 1 FOR SHARE`, "consultation", consultation.ConsultationID); err != nil {
+			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel IN ('mock','demo_balance') ORDER BY id DESC LIMIT 1 FOR SHARE`, "consultation", consultation.ConsultationID); err != nil {
 				return err
 			}
 			if status != "success" {

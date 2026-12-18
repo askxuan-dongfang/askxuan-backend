@@ -52,14 +52,16 @@ func TestDemoFinanceMySQL(t *testing.T) {
 		`INSERT INTO commission_config VALUES('booking',0.15),('wild_master',0.15),('consultation',0.15)`,
 		`CREATE DATABASE IF NOT EXISTS askxuan_payment`,
 		`CREATE TABLE IF NOT EXISTS askxuan_payment.payment(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_type VARCHAR(32),order_no VARCHAR(64),channel VARCHAR(16),status VARCHAR(24))`,
-		`INSERT INTO askxuan_payment.payment(order_type,order_no,channel,status) VALUES('booking','DEMO-TEMPLE','demo_balance','success'),('booking','DEMO-SPLIT','demo_balance','success'),('booking','DEMO-REFUND','demo_balance','refunded')`,
+		`CREATE TABLE IF NOT EXISTS askxuan_payment.refund(id BIGINT AUTO_INCREMENT PRIMARY KEY,payment_id BIGINT,status VARCHAR(24))`,
+		`INSERT INTO askxuan_payment.payment(order_type,order_no,channel,status) VALUES('booking','DEMO-TEMPLE','mock','success'),('booking','DEMO-SPLIT','mock','success'),('booking','DEMO-REFUND','demo_balance','refunded')`,
 		`CREATE DATABASE IF NOT EXISTS askxuan_booking`,
 		`CREATE TABLE IF NOT EXISTS askxuan_booking.booking(booking_no VARCHAR(64) PRIMARY KEY,user_id VARCHAR(32),temple_code VARCHAR(32),temple_name VARCHAR(64),master_code VARCHAR(32),master_name VARCHAR(64),service_name VARCHAR(64),booking_date DATE,service_fee DECIMAL(10,2),merit_money DECIMAL(10,2),total_fee DECIMAL(10,2),status VARCHAR(32),payment_status VARCHAR(32))`,
 		`INSERT INTO askxuan_booking.booking(booking_no,user_id,temple_code,temple_name,master_code,master_name,service_name,booking_date,service_fee,merit_money,total_fee,status,payment_status) VALUES('DEMO-LEGACY','1','T-DEMO','Temple','M-DEMO','Master','Service','2026-10-20',70,30,100,'reviewed','success'),('DEMO-NOT-REVIEWED','1','T-DEMO','Temple','M-DEMO','Master','Service','2026-10-20',70,30,100,'completed','success')`,
 		`INSERT INTO askxuan_payment.payment(order_type,order_no,channel,status) VALUES('booking','DEMO-LEGACY','demo_balance','success')`,
-		`INSERT INTO askxuan_payment.payment(order_type,order_no,channel,status) VALUES('consultation','DEMO-CONSULT','demo_balance','success'),('consultation','DEMO-CONSULT-REFUND','demo_balance','refunded')`,
+		`INSERT INTO askxuan_payment.payment(order_type,order_no,channel,status) VALUES('consultation','DEMO-CONSULT','mock','success'),('consultation','DEMO-CONSULT-REFUND','demo_balance','refunded')`,
 		`CREATE USER 'finance_demo_test'@'%' IDENTIFIED BY 'isolated-finance-test'`,
 		`GRANT ALL ON askxuan_finance.* TO 'finance_demo_test'@'%'`,
+		`GRANT SELECT ON askxuan_payment.refund TO 'finance_demo_test'@'%'`,
 		`GRANT SELECT ON askxuan_payment.payment TO 'finance_demo_test'@'%'`,
 		`GRANT SELECT (booking_no,user_id,temple_code,temple_name,master_code,master_name,service_name,booking_date,service_fee,merit_money,total_fee,status,payment_status) ON askxuan_booking.booking TO 'finance_demo_test'@'%'`,
 	} {
@@ -113,7 +115,7 @@ func TestDemoFinanceMySQL(t *testing.T) {
 		}
 	}
 	w, e := ReadProviderWallet(DemoLedgerContext(ctx), "temple", "T-DEMO", 1)
-	if e != nil || w.Total != 1 || w.WithdrawalTotal != 1 || w.Summary.RecordedPaidCents != 8500 {
+	if e != nil || w.Total != 1 || len(w.Settlements) != 1 || w.Settlements[0].PaymentStatus != "success" || w.Settlements[0].Channel != "mock" || w.WithdrawalTotal != 1 || w.Summary.RecordedPaidCents != 8500 {
 		t.Fatalf("payout not once: %+v %v", w, e)
 	}
 	b.BookingID = "DEMO-SPLIT"

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/askxuan/payment-service/internal/balance"
 	"github.com/askxuan/payment-service/internal/cashier"
+	"github.com/askxuan/payment-service/internal/config"
 	"github.com/askxuan/payment-service/internal/growth"
 	"github.com/askxuan/payment-service/internal/model"
+	"github.com/stripe/stripe-go/v84"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -19,6 +22,25 @@ import (
 
 // The harness loads the full schema into a disposable localhost MySQL. It never
 // accepts a remote host or a production/developer database connection.
+type cardProcessor struct{}
+
+func (cardProcessor) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.ParseForm(); err != nil {
+		return nil, err
+	}
+	ref := r.Form.Get("client_reference_id")
+	var body string
+	switch r.URL.Path {
+	case "/v1/checkout/sessions":
+		body = fmt.Sprintf(`{"id":"cs_%s","mode":"payment","currency":"cny","client_reference_id":"%s","amount_total":%s,"status":"complete","payment_status":"paid","payment_intent":"pi_%s"}`, ref, ref, r.Form.Get("line_items[0][price_data][unit_amount]"), ref)
+	case "/v1/refunds":
+		body = fmt.Sprintf(`{"id":"re_%s","amount":%s,"status":"succeeded","currency":"cny","payment_intent":"%s"}`, r.Form.Get("payment_intent"), r.Form.Get("amount"), r.Form.Get("payment_intent"))
+	default:
+		return nil, fmt.Errorf("unexpected provider request")
+	}
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
 func TestGrowthMySQL(t *testing.T) {
 	dsn := os.Getenv("GROWTH_TEST_DSN")
 	if dsn == "" {
@@ -49,6 +71,22 @@ func TestGrowthMySQL(t *testing.T) {
 		var n int64
 		check(db.QueryRowCtx(ctx, &n, q, args...))
 		return n
+	}
+	cards := &cashier.Stripe{StripeConfig: config.StripeConfig{ProductIDs: []int64{1}, ReturnOrigin: "https://shop.example"}, Client: stripe.NewClient("fixture", stripe.WithBackends(stripe.NewBackends(&http.Client{Transport: cardProcessor{}})))}
+	store := cashier.Store{DB: db, Stripe: cards, Growth: g}
+	pay := func(user string, r cashier.OrderRequest) (*model.Payment, error) {
+		result, e := store.Checkout(ctx, user, r)
+		if e != nil {
+			return nil, e
+		}
+		return model.NewPaymentModel(db).FindByPaymentNo(ctx, result.PaymentNo)
+	}
+	refund := func(no string, amount float64) (model.Refund, error) {
+		r, e := store.QueueRefund(ctx, no, amount, "test")
+		if e == nil && r.Status == "processing" {
+			e = store.Recheck(ctx, no)
+		}
+		return r, e
 	}
 	suffix := fmt.Sprint(now.UnixNano())
 	user := "g" + suffix
@@ -138,14 +176,11 @@ func TestGrowthMySQL(t *testing.T) {
 	})
 	t.Run("net payment snapshot wait and atomic full refund", func(t *testing.T) {
 		no := "GSO" + suffix
-		exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount) VALUES(?,?,100,100)", no, user)
+		exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount,address_id) VALUES(?,?,100,100,1)", no, user)
 		id := scalar("SELECT id FROM askxuan_order.shop_order WHERE order_no=?", no)
 		exec("INSERT INTO askxuan_order.shop_order_item(order_id,product_id,sku_id,product_name,price,quantity) VALUES(?,1,991019,'测试商品',100,1)", id)
 		exec("INSERT INTO growth_item_policy(item_type,item_id,title,owner_type,owner_id,enabled,consent,cost_cents,minimum_contribution_cents,subsidy_cap_cents,revision,updated_at) VALUES('shop_sku','991019','测试商品','platform','',1,1,100,100,1000,1,?) ON DUPLICATE KEY UPDATE enabled=1,consent=1", now.Unix())
-		check(db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-			return balance.Change(ctx, tx, user, "fund:"+suffix, "test", "test", 100000, 0)
-		}))
-		c := cashier.Store{DB: db, Enabled: true, Growth: g}
+		c := cashier.Store{DB: db, Stripe: cards, Growth: g}
 		req := cashier.OrderRequest{OrderType: "shop_order", OrderNo: no}
 		q, e := c.GrowthQuote(ctx, user, req)
 		check(e)
@@ -164,16 +199,16 @@ func TestGrowthMySQL(t *testing.T) {
 		req.QuoteID = q.Pricing.ID
 		req.OfferKind = "level"
 		req.ExpectedCents = 9800
-		req.Channel = "balance"
+		req.Channel = "stripe"
 		_, e = c.Reserve(ctx, user, req)
 		check(e)
 		_, e = c.Reserve(ctx, user, req)
 		check(e)
-		paid, e := c.Pay(ctx, user, req)
+		paid, e := pay(user, req)
 		check(e)
-		again, e := c.Pay(ctx, user, req)
+		again, e := store.GrowthQuote(ctx, user, req)
 		check(e)
-		if paid.Id != again.Id || paid.Amount != 98 {
+		if again.Payment == nil || paid.Id != again.Payment.Id || paid.Amount != 98 {
 			t.Fatal("not one net payment")
 		}
 		check(g.ReconcilePayment(ctx, paid.Id))
@@ -207,9 +242,9 @@ func TestGrowthMySQL(t *testing.T) {
 		if _, e = g.FullRefundAmount(ctx, paid.PaymentNo, "shop_order", no, 99); e == nil {
 			t.Fatal("arbitrary amount reinterpreted")
 		}
-		_, e = model.AtomicMockRefund(ctx, db, paid.Id, 98, "集成测试整单退款", g)
+		_, e = refund(paid.PaymentNo, 98)
 		check(e)
-		_, e = model.AtomicMockRefund(ctx, db, paid.Id, 98, "重试", g)
+		_, e = refund(paid.PaymentNo, 98)
 		check(e)
 		v, e = g.Overview(ctx, user)
 		check(e)
@@ -219,10 +254,8 @@ func TestGrowthMySQL(t *testing.T) {
 		if scalar("SELECT spent_cents FROM growth_budget WHERE kind='level'") != 0 {
 			t.Fatal("subsidy not released")
 		}
-		a, e := balance.Read(ctx, db, user)
-		check(e)
-		if a.Available != 100000 {
-			t.Fatal("cash not restored")
+		if scalar("SELECT COUNT(*) FROM refund WHERE payment_id=? AND status='success'", paid.Id) != 1 {
+			t.Fatal("expected one full refund")
 		}
 	})
 	t.Run("read models support and ownership", func(t *testing.T) {
@@ -259,14 +292,11 @@ func TestGrowthMySQL(t *testing.T) {
 		check(e)
 		check(g.Approve(ctx, "admin-b", proposal, true))
 		no := "GIFT" + suffix
-		exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount) VALUES(?,?,100,100)", no, u)
+		exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount,address_id) VALUES(?,?,100,100,1)", no, u)
 		id := scalar("SELECT id FROM askxuan_order.shop_order WHERE order_no=?", no)
 		exec("INSERT INTO askxuan_order.shop_order_item(order_id,product_id,sku_id,product_name,price,quantity) VALUES(?,1,991019,'礼券测试',100,1)", id)
-		check(db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-			return balance.Change(ctx, tx, u, "gift"+suffix, "test", "test", 10000, 0)
-		}))
-		c := cashier.Store{DB: db, Enabled: true, Growth: g}
-		r := cashier.OrderRequest{OrderType: "shop_order", OrderNo: no, Channel: "balance"}
+		c := cashier.Store{DB: db, Stripe: cards, Growth: g}
+		r := cashier.OrderRequest{OrderType: "shop_order", OrderNo: no, Channel: "stripe"}
 		q, e := c.GrowthQuote(ctx, u, r)
 		check(e)
 		if q.Pricing.Snapshot.Selected.Kind != "coupon" || q.Cents != 9500 {
@@ -287,9 +317,9 @@ func TestGrowthMySQL(t *testing.T) {
 		r.QuoteID = q.Pricing.ID
 		_, e = c.Reserve(ctx, u, r)
 		check(e)
-		paid, e := c.Pay(ctx, u, r)
+		paid, e := pay(u, r)
 		check(e)
-		_, e = model.AtomicMockRefund(ctx, db, paid.Id, 95, "整单退款", g)
+		_, e = refund(paid.PaymentNo, 95)
 		check(e)
 		if scalar("SELECT COUNT(*) FROM growth_coupon WHERE user_id=? AND status='unused'", u) != 1 {
 			t.Fatal("valid gift not restored")
@@ -309,13 +339,13 @@ func TestGrowthMySQL(t *testing.T) {
 	})
 	t.Run("global budget contention and expiry while switched off", func(t *testing.T) {
 		exec("UPDATE growth_budget SET total_cents=spent_cents+held_cents+200 WHERE kind='level'")
-		c := cashier.Store{DB: db, Enabled: true, Growth: g}
+		c := cashier.Store{DB: db, Stripe: cards, Growth: g}
 		requests := make([]cashier.OrderRequest, 2)
 		users := []string{"raceA" + suffix, "raceB" + suffix}
 		for i, u := range users {
 			exec("INSERT INTO growth_account(user_id,total,updated_at) VALUES(?,200,?)", u, now.Unix())
 			no := fmt.Sprintf("R%d%s", i, suffix)
-			exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount) VALUES(?,?,100,100)", no, u)
+			exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,total_amount,pay_amount,address_id) VALUES(?,?,100,100,1)", no, u)
 			id := scalar("SELECT id FROM askxuan_order.shop_order WHERE order_no=?", no)
 			exec("INSERT INTO askxuan_order.shop_order_item(order_id,product_id,sku_id,product_name,price,quantity) VALUES(?,1,991019,'并发测试',100,1)", id)
 			r := cashier.OrderRequest{OrderType: "shop_order", OrderNo: no}
@@ -355,16 +385,13 @@ func TestGrowthMySQL(t *testing.T) {
 		r.QuoteID = ""
 		r.OfferKind = ""
 		r.ExpectedCents = 10000
-		r.Channel = "balance"
+		r.Channel = "stripe"
 		q, e := c.GrowthQuote(ctx, u, r)
 		check(e)
 		if q.Pricing != nil || q.Cents != 10000 {
 			t.Fatal("feature off blocks cashier")
 		}
-		check(db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-			return balance.Change(ctx, tx, u, "off"+suffix, "test", "test", 10000, 0)
-		}))
-		paid, e := c.Pay(ctx, u, r)
+		paid, e := pay(u, r)
 		check(e)
 		if scalar("SELECT COUNT(*) FROM growth_transaction WHERE payment_id=?", paid.Id) != 0 {
 			t.Fatal("disabled growth accrued")
@@ -415,7 +442,7 @@ func TestGrowthMySQL(t *testing.T) {
 				return e
 			}))
 		}
-		c := cashier.Store{DB: db, Enabled: true, Growth: g}
+		c := cashier.Store{DB: db, Stripe: cards, Growth: g}
 		if _, e := c.GrowthQuote(ctx, "other", cashier.OrderRequest{OrderType: "diy_order", OrderNo: diyNo}); e == nil {
 			t.Fatal("foreign checkout allowed")
 		}

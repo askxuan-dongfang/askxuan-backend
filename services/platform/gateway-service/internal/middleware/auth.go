@@ -140,7 +140,7 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 				case "/api/v1/auth/login", "/api/v1/auth/admin/login", "/api/v1/auth/refresh",
 					"/api/v1/users/register", "/api/v1/auth/email/code", "/api/v1/auth/email/register",
 					"/api/v1/auth/password/reset", "/api/v1/auth/work/register", "/api/v1/auth/work/activate",
-					"/api/v1/payments/callback/wechat", "/api/v1/payments/callback/alipay", "/openim/webhook", "/api/v1/im":
+					"/api/v1/payments/callback/stripe", "/openim/webhook", "/api/v1/im":
 					for _, p := range whitelist {
 						if r.URL.Path == p {
 							next.ServeHTTP(w, r)

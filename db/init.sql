@@ -2888,3 +2888,64 @@ CREATE TABLE IF NOT EXISTS askxuan_ai.ai_assistant_feedback (
  UNIQUE KEY feedback_message(message_id),
  KEY feedback_status(status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Stripe Checkout, single-currency order payments
+CREATE TABLE IF NOT EXISTS askxuan_payment.stripe_checkout (
+  payment_id BIGINT NOT NULL PRIMARY KEY,
+  live_mode TINYINT NOT NULL,
+  session_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE,
+  gross_cents BIGINT NOT NULL,
+  quote_id VARCHAR(64) NOT NULL DEFAULT '',
+  deadline DATETIME NOT NULL,
+  next_check_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  refund_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE,
+  dispute_status VARCHAR(48) NOT NULL DEFAULT '',
+  checked_at DATETIME NULL,
+  KEY idx_stripe_check (next_check_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Separate simulated receipts and settlements. The historical ledger is read only for existing reports.
+CREATE TABLE IF NOT EXISTS askxuan_finance.demo_finance_transaction LIKE askxuan_finance.finance_transaction;
+CREATE TABLE IF NOT EXISTS askxuan_finance.demo_finance_ledger_entry LIKE askxuan_finance.finance_ledger_entry;
+CREATE TABLE IF NOT EXISTS askxuan_finance.demo_finance_log LIKE askxuan_finance.finance_log;
+CREATE TABLE IF NOT EXISTS askxuan_finance.demo_settlement LIKE askxuan_finance.settlement;
+CREATE TABLE IF NOT EXISTS askxuan_finance.demo_withdrawal LIKE askxuan_finance.withdrawal;
+CREATE TABLE IF NOT EXISTS askxuan_payment.demo_wallet_ledger (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ user_id VARCHAR(64) NOT NULL,
+ event_key VARCHAR(128) NOT NULL UNIQUE,
+ kind VARCHAR(32) NOT NULL,
+ reference_no VARCHAR(64) NOT NULL,
+ available_delta BIGINT NOT NULL,
+ held_delta BIGINT NOT NULL DEFAULT 0,
+ available_after BIGINT NOT NULL,
+ held_after BIGINT NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY demo_wallet_user_time(user_id,id)
+) ENGINE=InnoDB;
+
+-- Private, platform-only simulator products. All amounts are integer CNY fen.
+CREATE TABLE IF NOT EXISTS askxuan_payment.garden_order (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  order_no VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  user_id VARCHAR(64) NOT NULL,
+  request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  site SMALLINT UNSIGNED NOT NULL,
+  hall SMALLINT UNSIGNED NOT NULL,
+  sku VARCHAR(40) NOT NULL,
+  title VARCHAR(64) NOT NULL,
+  category VARCHAR(24) NOT NULL,
+  amount_cents INT UNSIGNED NOT NULL,
+  days INT UNSIGNED NOT NULL,
+  details JSON NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  paid_at DATETIME NULL,
+  valid_until DATETIME NULL,
+  equipped TINYINT NOT NULL DEFAULT 0,
+  owned_sku VARCHAR(40) GENERATED ALWAYS AS
+    (IF(category IN ('outfit','beads','wood') AND status IN ('pending','paid'),sku,NULL)) STORED,
+  UNIQUE KEY garden_request(user_id,request_id),
+  UNIQUE KEY garden_ownership(user_id,owned_sku),
+  KEY garden_history(user_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

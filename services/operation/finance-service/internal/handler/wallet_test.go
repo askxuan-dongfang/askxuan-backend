@@ -44,7 +44,7 @@ func TestWalletBrowserFixture(t *testing.T) {
 	auth := &middleware.AuthConfig{Secret: "local-wallet-fixture-only"}
 	mux := http.NewServeMux()
 	for _, kind := range []string{"master", "temple"} {
-		mux.HandleFunc("/api/v1/finance/wallet/"+kind, auth.AuthFunc(providerWalletHandler(kind)))
+		mux.HandleFunc("/api/v1/finance/records/"+kind, auth.AuthFunc(providerWalletHandler(kind)))
 	}
 	t.Fatal(http.ListenAndServe("127.0.0.1:18192", mux))
 }

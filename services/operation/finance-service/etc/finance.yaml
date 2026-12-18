@@ -33,3 +33,6 @@ Redis:
 
 # JWT 签名密钥
 AuthSecret: "askxuan-access-secret-change-in-prod"
+
+# Simulated receipts and settlements are isolated from live posting.
+SimulationEnabled: true

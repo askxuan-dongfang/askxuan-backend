@@ -29,7 +29,7 @@ func paymentLedgerContext(ctx context.Context, kind, no string) (context.Context
 	if e := db.QueryRowCtx(ctx, &channel, `SELECT channel FROM askxuan_payment.payment WHERE order_type=? AND order_no=? ORDER BY id DESC LIMIT 1`, kind, no); e != nil {
 		return ctx, e
 	}
-	if channel == "demo_balance" {
+	if channel == "mock" || channel == "demo_balance" {
 		return DemoLedgerContext(ctx), nil
 	}
 	return ctx, nil
@@ -67,7 +67,7 @@ func SimulatePayout(ctx context.Context, kind, target string, id int64) error {
 			return common.ErrStatusInvalid
 		}
 		var paymentStatus string
-		if e := tx.QueryRowCtx(ctx, &paymentStatus, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel='demo_balance' ORDER BY id DESC LIMIT 1 FOR SHARE`, s.Type, s.No); e != nil {
+		if e := tx.QueryRowCtx(ctx, &paymentStatus, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel IN ('mock','demo_balance') ORDER BY id DESC LIMIT 1 FOR SHARE`, s.Type, s.No); e != nil {
 			return e
 		}
 		if paymentStatus != "success" {
@@ -120,13 +120,32 @@ func ReadDemoPlatformWallet(ctx context.Context) (map[string]any, error) {
 	if e := db.QueryRowCtx(ctx, &totals, `SELECT COALESCE(SUM(IF(event_type='payment_receipt',CAST(total_amount*100 AS SIGNED),0)),0) received,COALESCE(SUM(IF(event_type='refund',CAST(total_amount*100 AS SIGNED),0)),0) refunded,COALESCE(SUM(IF(event_type='demo_payout',CAST(total_amount*100 AS SIGNED),0)),0) paid FROM demo_finance_transaction`); e != nil {
 		return nil, e
 	}
-	var commission int64
-	if e := db.QueryRowCtx(ctx, &commission, `SELECT COALESCE(SUM(CAST(amount*100 AS SIGNED)*IF(direction='credit',1,-1)),0) FROM demo_finance_ledger_entry WHERE account_code='platform_commission'`); e != nil {
-		return nil, e
+	var balances struct {
+		Cash       int64 `db:"cash" json:"cashCents"`
+		Held       int64 `db:"held" json:"heldCents"`
+		Commission int64 `db:"commission" json:"commissionCents"`
+		Garden     int64 `db:"garden" json:"gardenCents"`
+		Temple     int64 `db:"temple" json:"templeCents"`
+		Master     int64 `db:"master" json:"masterCents"`
+		Difference int64 `db:"difference" json:"differenceCents"`
+		Mismatches int64 `db:"mismatches" json:"unbalancedEntries"`
+	}
+	if err := db.QueryRowCtx(ctx, &balances, `SELECT COALESCE(SUM(IF(account_code='platform_cash',-net,0)),0) cash,
+       COALESCE(SUM(IF(account_code='customer_funds_held',net,0)),0) held,
+       COALESCE(SUM(IF(account_code='platform_commission',net,0)),0) commission,
+       COALESCE(SUM(IF(account_code='garden_income',net,0)),0) garden,
+       COALESCE(SUM(IF(account_code='temple_payable',net,0)),0) temple,
+       COALESCE(SUM(IF(account_code='master_payable',net,0)),0) master,
+       COALESCE(SUM(net),0) difference,
+       (SELECT COUNT(*) FROM (SELECT t.id FROM demo_finance_transaction t LEFT JOIN demo_finance_ledger_entry l ON l.transaction_id=t.id
+          GROUP BY t.id,t.total_amount HAVING COALESCE(SUM(IF(l.direction='debit',l.amount,0)),0)<>t.total_amount
+             OR COALESCE(SUM(IF(l.direction='credit',l.amount,0)),0)<>t.total_amount) discrepancies) mismatches
+       FROM (SELECT account_code,CAST(ROUND(amount*100) AS SIGNED)*IF(direction='credit',1,-1) net FROM demo_finance_ledger_entry) entries`); err != nil {
+		return nil, err
 	}
 	rows := []WalletSettlement{}
-	e := db.QueryRowsCtx(ctx, &rows, `SELECT id,settlement_no number,source_type,source_no,CAST(total_amount*100 AS SIGNED) gross,CAST(commission_amount*100 AS SIGNED) commission,CAST(settle_amount*100 AS SIGNED) net,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') created_at FROM demo_settlement ORDER BY id DESC LIMIT 30`)
-	return map[string]any{"mode": "demo", "totals": totals, "commissionCents": commission, "settlements": rows}, e
+	e := db.QueryRowsPartialCtx(ctx, &rows, `SELECT id,settlement_no number,source_type,source_no,CAST(total_amount*100 AS SIGNED) gross,CAST(commission_amount*100 AS SIGNED) commission,CAST(settle_amount*100 AS SIGNED) net,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') created_at FROM demo_settlement ORDER BY id DESC LIMIT 30`)
+	return map[string]any{"mode": "demo", "totals": totals, "commissionCents": balances.Commission, "ledger": balances, "settlements": rows}, e
 }
 
 func IsDemoPayment(ctx context.Context, kind, no string) (bool, error) {

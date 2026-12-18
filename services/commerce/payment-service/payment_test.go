@@ -33,26 +33,29 @@ func TestValidatePaymentConfig(t *testing.T) {
 	}
 }
 
-func TestDemoWalletConfigurationIsolation(t *testing.T) {
+func TestStripeIsolation(t *testing.T) {
 	var c config.Config
-	c.Provider = "mock"
-	c.AppEnv = "demo"
-	c.Wallet.DemoEnabled = true
-	if e := validatePaymentConfig(c); e != nil {
-		t.Fatal(e)
-	}
-	c.Wallet.Enabled = true
+	c.Provider = "stripe"
+	c.AppEnv = "test"
+	c.Stripe.Enabled = true
 	if validatePaymentConfig(c) == nil {
-		t.Fatal("cash and demo enabled together")
+		t.Fatal("empty approved catalog")
 	}
-	c.Wallet.Enabled = false
-	c.Provider = "live"
-	if validatePaymentConfig(c) == nil {
-		t.Fatal("live demo enabled")
+	c.Stripe.ProductIDs = []int64{6}
+	if err := validatePaymentConfig(c); err != nil {
+		t.Fatal(err)
 	}
 	c.Provider = "mock"
+	if validatePaymentConfig(c) == nil {
+		t.Fatal("mixed channels")
+	}
+	c.Provider = "stripe"
 	c.AppEnv = "production"
 	if validatePaymentConfig(c) == nil {
-		t.Fatal("production demo enabled")
+		t.Fatal("test mode in production")
+	}
+	c.Stripe.Live = true
+	if err := validatePaymentConfig(c); err != nil {
+		t.Fatal(err)
 	}
 }

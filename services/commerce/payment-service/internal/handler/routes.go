@@ -29,12 +29,8 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodGet, Path: "/api/v1/payments/:id", Handler: paymentQueryHandler(svcCtx)},
 	}...))
 
-	// ===== 回调路由（公开，无需鉴权） =====
-	server.AddRoutes([]rest.Route{
-		{Method: http.MethodPost, Path: "/api/v1/payments/callback/wechat", Handler: rechargeCallback(svcCtx, "wechat")},
-		{Method: http.MethodPost, Path: "/api/v1/payments/callback/alipay", Handler: rechargeCallback(svcCtx, "alipay")},
-	})
-
+	server.AddRoute(rest.Route{Method: http.MethodPost, Path: "/api/v1/payments/callback/stripe", Handler: stripeCallback(svcCtx)})
+	registerReconciliation(server, svcCtx)
 	// ===== 退款路由（服务侧 JWT 鉴权 + 网关层 JWT 校验，纵深防御） =====
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodPost, Path: "/api/v1/payments/refund", Handler: authCfg.AuthFunc((&middleware.AdminAuthConfig{AllowedRoles: []string{"platform_super"}}).AdminAuthFunc(refundHandler(svcCtx)))},
@@ -50,7 +46,7 @@ func paymentCreateHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		}
 		resp, err := logic.NewPaymentCreateLogic(r.Context(), svcCtx).Create(&req)
 		if err != nil {
-			common.JsonError(w, err)
+			cashError(w, err)
 		} else {
 			common.Ok(w, resp)
 		}

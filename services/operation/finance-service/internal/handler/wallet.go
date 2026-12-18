@@ -28,9 +28,9 @@ func walletOwner(ctx context.Context, kind string) (string, bool) {
 }
 func registerWallet(server *rest.Server, svcCtx *svc.ServiceContext) {
 	auth := &middleware.AuthConfig{Secret: svcCtx.Config.AuthSecret}
-	if svcCtx.Config.DemoWalletEnabled {
+	if svcCtx.Config.SimulationEnabled {
 		admin := &middleware.AdminAuthConfig{AllowedRoles: []string{"platform_super"}}
-		server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/wallet/platform/demo", Handler: auth.AuthFunc(admin.AdminAuthFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/records/platform/demo", Handler: auth.AuthFunc(admin.AdminAuthFunc(func(w http.ResponseWriter, r *http.Request) {
 			data, err := model.ReadDemoPlatformWallet(r.Context())
 			if err != nil {
 				logx.Error("demo finance summary failed")
@@ -41,9 +41,9 @@ func registerWallet(server *rest.Server, svcCtx *svc.ServiceContext) {
 		}))})
 	}
 	for _, kind := range []string{"master", "temple"} {
-		server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/wallet/" + kind, Handler: auth.AuthFunc(providerWalletHandler(kind, svcCtx.Config.DemoWalletEnabled))})
-		if svcCtx.Config.DemoWalletEnabled {
-			server.AddRoute(rest.Route{Method: http.MethodPost, Path: "/api/v1/finance/wallet/" + kind + "/simulate-payout", Handler: auth.AuthFunc(func(w http.ResponseWriter, r *http.Request) {
+		server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/records/" + kind, Handler: auth.AuthFunc(providerWalletHandler(kind, svcCtx.Config.SimulationEnabled))})
+		if svcCtx.Config.SimulationEnabled {
+			server.AddRoute(rest.Route{Method: http.MethodPost, Path: "/api/v1/finance/records/" + kind + "/simulate-payout", Handler: auth.AuthFunc(func(w http.ResponseWriter, r *http.Request) {
 				target, ok := walletOwner(r.Context(), kind)
 				if !ok {
 					common.JsonError(w, common.ErrForbidden)
@@ -91,7 +91,12 @@ func providerWalletHandler(kind string, demoEnabled ...bool) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		if r.URL.Query().Get("mode") == "demo" {
+		mode := r.URL.Query().Get("mode")
+		if mode != "" && mode != "accounting_only" && mode != "demo" {
+			common.JsonError(w, common.ErrParam)
+			return
+		}
+		if mode == "demo" || (mode == "" && len(demoEnabled) > 0 && demoEnabled[0]) {
 			if len(demoEnabled) == 0 || !demoEnabled[0] {
 				common.JsonError(w, common.ErrForbidden)
 				return

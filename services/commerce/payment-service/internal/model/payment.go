@@ -21,8 +21,7 @@ const (
 
 // 支付渠道常量
 const (
-	PaymentChannelWechat = "wechat"
-	PaymentChannelAlipay = "alipay"
+	PaymentChannelStripe = "stripe"
 	PaymentChannelMock   = "mock"
 )
 

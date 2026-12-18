@@ -6,6 +6,9 @@ import (
 )
 
 type WalletSettlement struct {
+	PaymentStatus   string `db:"payment_status" json:"paymentStatus"`
+	RefundStatus    string `db:"refund_status" json:"refundStatus"`
+	Channel         string `db:"channel" json:"channel"`
 	ID              int64  `db:"id" json:"id"`
 	Number          string `db:"number" json:"number"`
 	SourceType      string `db:"source_type" json:"sourceType"`
@@ -63,7 +66,15 @@ func ReadProviderWallet(ctx context.Context, kind, target string, page int) (Pro
 	if err = db.QueryRowCtx(ctx, &out.Total, financeQuery(ctx, `SELECT COUNT(*) FROM settlement WHERE settle_type=? AND target_id=?`), kind, code); err != nil {
 		return out, err
 	}
-	err = db.QueryRowsCtx(ctx, &out.Settlements, financeQuery(ctx, `SELECT id,settlement_no number,source_type,source_no,CAST(total_amount*100 AS SIGNED) gross,CAST(commission_amount*100 AS SIGNED) commission,CAST(settle_amount*100 AS SIGNED) net,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') created_at FROM settlement WHERE settle_type=? AND target_id=? ORDER BY id DESC LIMIT 20 OFFSET ?`), kind, code, (page-1)*20)
+	err = db.QueryRowsCtx(ctx, &out.Settlements, financeQuery(ctx, `SELECT s.id,s.settlement_no number,s.source_type,s.source_no,
+      CAST(s.total_amount*100 AS SIGNED) gross,CAST(s.commission_amount*100 AS SIGNED) commission,CAST(s.settle_amount*100 AS SIGNED) net,
+      s.status,DATE_FORMAT(s.create_time,'%Y-%m-%d %H:%i:%s') created_at,
+      COALESCE(p.status,'') payment_status,COALESCE(p.channel,'') channel,
+      COALESCE((SELECT r.status FROM askxuan_payment.refund r WHERE r.payment_id=p.id ORDER BY r.id DESC LIMIT 1),'') refund_status
+      FROM settlement s LEFT JOIN askxuan_payment.payment p ON p.id=(
+        SELECT MAX(x.id) FROM askxuan_payment.payment x WHERE x.order_type=s.source_type AND x.order_no=s.source_no
+        AND (x.channel IN ('demo_balance','mock'))=? AND x.status IN ('success','refunding','refunded'))
+      WHERE s.settle_type=? AND s.target_id=? ORDER BY s.id DESC LIMIT 20 OFFSET ?`), isDemoLedger(ctx), kind, code, (page-1)*20)
 	if err != nil {
 		return out, err
 	}

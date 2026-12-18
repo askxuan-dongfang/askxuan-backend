@@ -35,6 +35,7 @@ type PaymentCreateReq struct {
 }
 
 type PaymentCreateResp struct {
+	Status    string `json:"status"`
 	Id        int64  `json:"id"`
 	PaymentNo string `json:"paymentNo"`
 	PayUrl    string `json:"payUrl"`
@@ -42,21 +43,6 @@ type PaymentCreateResp struct {
 
 type PaymentQueryReq struct {
 	Id int64 `path:"id"`
-}
-
-// ===== 回调请求/响应 =====
-
-type CallbackWechatReq struct {
-	RawBody string `json:"rawBody"`
-}
-
-type CallbackAlipayReq struct {
-	RawBody string `json:"rawBody"`
-}
-
-type CallbackResp struct {
-	Code string `json:"code"`
-	Msg  string `json:"msg"`
 }
 
 // ===== 内部请求/响应 =====
