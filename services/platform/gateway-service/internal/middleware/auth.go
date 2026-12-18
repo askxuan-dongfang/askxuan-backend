@@ -137,6 +137,9 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 				}
 			} else if r.Method == http.MethodPost {
 				switch r.URL.Path {
+				case "/api/v1/auth/email/login", "/api/v1/auth/google/start", "/api/v1/auth/google/finish", "/api/v1/auth/google/unlink":
+					next.ServeHTTP(w, r)
+					return
 				case "/api/v1/auth/login", "/api/v1/auth/admin/login", "/api/v1/auth/refresh",
 					"/api/v1/users/register", "/api/v1/auth/email/code", "/api/v1/auth/email/register",
 					"/api/v1/auth/password/reset", "/api/v1/auth/work/register", "/api/v1/auth/work/activate",

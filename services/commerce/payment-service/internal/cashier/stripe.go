@@ -56,6 +56,8 @@ func (c *Stripe) eligible(ctx context.Context, q sqlx.Session, r OrderRequest) (
 	var ids []int64
 	var query string
 	switch r.OrderType {
+	case "garden_order":
+		return c.gardenEligible(ctx, q, r.OrderNo)
 	case "shop_order":
 		ids = c.ProductIDs
 		query = `SELECT i.product_id FROM askxuan_order.shop_order o JOIN askxuan_order.shop_order_item i ON o.id=i.order_id WHERE o.order_no=? AND o.address_id>0`
@@ -117,7 +119,8 @@ func (s *Store) noCardPending(ctx context.Context, tx sqlx.Session, r OrderReque
 
 func (s *Store) startStripe(ctx context.Context, user string, r OrderRequest) (CheckoutResult, error) {
 	var result CheckoutResult
-	if s.Stripe == nil || s.Mock || common.IsExperienceOrder(r.OrderNo) || (r.OrderType != "shop_order" && r.OrderType != "diy_order") {
+	garden := r.OrderType == "garden_order" && s.gardenMode() != "" && r.QuoteID == ""
+	if s.Stripe == nil || s.Mock || common.IsExperienceOrder(r.OrderNo) || (r.OrderType != "shop_order" && r.OrderType != "diy_order" && !garden) {
 		return result, balance.ErrUnavailable
 	}
 	var no string
@@ -194,11 +197,13 @@ func (c *Stripe) create(ctx context.Context, p cardPayment) (*stripe.CheckoutSes
 	label := "问玄商城订单"
 	if p.Kind == "diy_order" {
 		label = "问玄定制手串"
+	} else if p.Kind == "garden_order" {
+		label = "问玄万象 · 数字内容与平台支持"
 	}
 	params := &stripe.CheckoutSessionCreateParams{
 		Mode: stripe.String("payment"), ClientReferenceID: stripe.String(p.No), PaymentMethodTypes: []*string{stripe.String("card")},
 		SuccessURL: stripe.String(path), CancelURL: stripe.String(path + "&cancel=1"),
-		AdaptivePricing:   &stripe.CheckoutSessionCreateAdaptivePricingParams{Enabled: stripe.Bool(false)},
+		AdaptivePricing:   &stripe.CheckoutSessionCreateAdaptivePricingParams{Enabled: stripe.Bool(p.Kind == "garden_order" && c.GardenAdaptivePricing)},
 		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{Metadata: map[string]string{"payment_no": p.No}},
 		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{Quantity: stripe.Int64(1), PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
 			Currency: stripe.String("cny"), UnitAmount: stripe.Int64(p.Cents), ProductData: &stripe.CheckoutSessionCreateLineItemPriceDataProductDataParams{Name: stripe.String(label)},
@@ -222,7 +227,11 @@ func (s *Store) CheckoutStatus(ctx context.Context, user, no string, cancel bool
 	if p.User != user {
 		return CheckoutResult{}, common.ErrForbidden
 	}
-	return s.syncCard(ctx, p, cancel)
+	result, err := s.syncCard(ctx, p, cancel)
+	if err == nil && p.Kind == "garden_order" {
+		result.GardenOrderNo = p.Order
+	}
+	return result, err
 }
 
 func (s *Store) syncCard(ctx context.Context, p cardPayment, cancel bool) (CheckoutResult, error) {
@@ -296,7 +305,7 @@ func (s *Store) applyCard(ctx context.Context, p cardPayment, paid *stripe.Check
 		// Pending payments reserve the order even if the notification follows the local deadline.
 		var o order
 		query := `SELECT user_id,CAST(ROUND(pay_amount*100) AS SIGNED) cents,(status='pending_payment') payable FROM askxuan_order.shop_order WHERE order_no=? FOR UPDATE`
-		if p.Kind == "diy_order" {
+		if p.Kind == "diy_order" || p.Kind == "garden_order" {
 			query = orderSQL(p.Kind) + " FOR UPDATE"
 		}
 		if err := tx.QueryRowCtx(ctx, &o, query, p.Order); err != nil {
@@ -332,15 +341,17 @@ func (s *Store) applyCard(ctx context.Context, p cardPayment, paid *stripe.Check
 		if _, err := tx.ExecCtx(ctx, `INSERT INTO payment_log(payment_id,action,request,response,create_time) VALUES(?,'callback','stripe','success',NOW())`, p.ID); err != nil {
 			return err
 		}
-		if s.Growth != nil {
+		if s.Growth != nil && p.Kind != "garden_order" {
 			if err := s.Growth.PaidTx(ctx, tx, p.User, p.Kind, p.Order, p.ID, p.No, p.Gross, p.Cents, p.Quote); err != nil {
 				return err
 			}
 		} else if p.Quote != "" {
 			return balance.ErrConflict
 		}
-		if err := points.Award(ctx, tx, p.ID); err != nil {
-			return err
+		if p.Kind != "garden_order" {
+			if err := points.Award(ctx, tx, p.ID); err != nil {
+				return err
+			}
 		}
 		result.Status = "success"
 		return settleOrder(ctx, tx, &model.Payment{PaymentNo: p.No, UserId: p.User, OrderType: p.Kind, OrderNo: p.Order, Amount: float64(p.Cents) / 100, Channel: "stripe"})

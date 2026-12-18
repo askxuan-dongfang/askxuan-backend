@@ -2,6 +2,7 @@ package cashier
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/askxuan/common"
@@ -40,11 +41,12 @@ type Quote struct {
 	Pending       string             `json:"pendingPaymentNo,omitempty"`
 }
 type CheckoutResult struct {
-	Id        int64  `json:"id"`
-	PaymentNo string `json:"paymentNo"`
-	Status    string `json:"status"`
-	Channel   string `json:"channel"`
-	PayURL    string `json:"payUrl,omitempty"`
+	GardenOrderNo string `json:"gardenOrderNo,omitempty"`
+	Id            int64  `json:"id"`
+	PaymentNo     string `json:"paymentNo"`
+	Status        string `json:"status"`
+	Channel       string `json:"channel"`
+	PayURL        string `json:"payUrl,omitempty"`
 }
 type querySession interface {
 	QueryRowCtx(context.Context, any, string, ...any) error
@@ -124,6 +126,11 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 	if e != nil {
 		return Quote{}, e
 	}
+	if r.OrderType == "garden_order" && s.Mock {
+		if err := s.checkGardenMock(ctx, s.DB, r.OrderNo); err != nil {
+			return Quote{}, err
+		}
+	}
 	if r.OrderType == "ai_report" {
 		p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)
 		if err == nil {
@@ -153,7 +160,7 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 		if e != nil {
 			return Quote{}, e
 		}
-		if r.OrderType == "shop_order" || r.OrderType == "diy_order" {
+		if r.OrderType == "shop_order" || r.OrderType == "diy_order" || r.OrderType == "garden_order" {
 			p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)
 			if err == nil {
 				if p.UserId != user || p.Status != "pending" || p.Channel != "stripe" {
@@ -190,6 +197,11 @@ func (s *Store) Pay(ctx context.Context, user string, r OrderRequest) (*model.Pa
 		o, e := readOrder(ctx, tx, user, r, true)
 		if e != nil {
 			return e
+		}
+		if r.OrderType == "garden_order" {
+			if err := s.checkGardenMock(ctx, tx, r.OrderNo); err != nil {
+				return err
+			}
 		}
 		e = tx.QueryRowCtx(ctx, &p, `SELECT id,payment_no,COALESCE(idempotency_key,'') idempotency_key,user_id,order_type,order_no,amount,channel,status,trade_no,create_time FROM payment WHERE idempotency_key=?`, r.OrderType+":"+r.OrderNo)
 		if e == nil {
@@ -234,7 +246,13 @@ func settleOrder(ctx context.Context, tx sqlx.Session, p *model.Payment) error {
 	no, user := p.PaymentNo, p.UserId
 	switch p.OrderType {
 	case "garden_order":
-		_, e = tx.ExecCtx(ctx, `UPDATE garden_order SET status='paid',paid_at=NOW(),valid_until=CASE WHEN days=0 THEN NULL WHEN days IN (365,3650) THEN DATE_ADD(NOW(), INTERVAL (days DIV 365) YEAR) ELSE DATE_ADD(NOW(),INTERVAL days DAY) END WHERE order_no=? AND user_id=? AND status='pending'`, p.OrderNo, user)
+		var changed sql.Result
+		changed, e = tx.ExecCtx(ctx, `UPDATE garden_order SET status='paid',paid_at=NOW(),valid_until=CASE WHEN days=0 THEN NULL WHEN days IN (365,3650) THEN DATE_ADD(NOW(), INTERVAL (days DIV 365) YEAR) ELSE DATE_ADD(NOW(),INTERVAL days DAY) END WHERE order_no=? AND user_id=? AND status='pending'`, p.OrderNo, user)
+		if e == nil {
+			if n, err := changed.RowsAffected(); err != nil || n != 1 {
+				return balance.ErrConflict
+			}
+		}
 	case "shop_order":
 		_, e = tx.ExecCtx(ctx, `UPDATE askxuan_order.shop_order SET status='paid' WHERE order_no=?`, p.OrderNo)
 	case "diy_order":
@@ -264,7 +282,7 @@ func (s *Store) GrowthQuote(ctx context.Context, user string, r OrderRequest) (Q
 	if err != nil {
 		return quote, err
 	}
-	if quote.Payment != nil || s.Growth == nil || !quote.StripeEnabled || quote.Pending != "" {
+	if r.OrderType == "garden_order" || quote.Payment != nil || s.Growth == nil || !quote.StripeEnabled || quote.Pending != "" {
 		return quote, nil
 	}
 	err = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
@@ -292,7 +310,7 @@ func (s *Store) GrowthQuote(ctx context.Context, user string, r OrderRequest) (Q
 	return quote, err
 }
 func (s *Store) Reserve(ctx context.Context, user string, r OrderRequest) (*growth.PriceQuote, error) {
-	if s.Growth == nil || s.Stripe == nil || s.Mock || common.IsExperienceOrder(r.OrderNo) {
+	if r.OrderType == "garden_order" || s.Growth == nil || s.Stripe == nil || s.Mock || common.IsExperienceOrder(r.OrderNo) {
 		return nil, balance.ErrUnavailable
 	}
 	var quote growth.PriceQuote

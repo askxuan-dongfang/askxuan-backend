@@ -114,13 +114,19 @@ func (s *Store) syncRefund(ctx context.Context, p cardPayment) error {
 			_, err = tx.ExecCtx(ctx, "UPDATE payment SET status='success' WHERE id=?", p.ID)
 			return err
 		}
-		if s.Growth != nil {
-			if err := s.Growth.ReverseTx(ctx, tx, p.ID); err != nil {
+		if p.Kind == "garden_order" {
+			if err := model.RevokeGarden(ctx, tx, p.Order, p.User); err != nil {
 				return err
 			}
-		}
-		if err := points.Reverse(ctx, tx, p.ID, r.ID); err != nil {
-			return err
+		} else {
+			if s.Growth != nil {
+				if err := s.Growth.ReverseTx(ctx, tx, p.ID); err != nil {
+					return err
+				}
+			}
+			if err := points.Reverse(ctx, tx, p.ID, r.ID); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.ExecCtx(ctx, "UPDATE payment SET status='refunded' WHERE id=?", p.ID); err != nil {
 			return err

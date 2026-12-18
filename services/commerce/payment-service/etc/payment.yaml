@@ -54,6 +54,9 @@ Stripe:
   ReturnOrigin: ""
   ProductIDs: []
   MaterialIDs: []
+  # Approve each platform item and confirm settlement minimums before use.
+  GardenSKUs: []
+  GardenAdaptivePricing: false
 
 # JWT 鉴权配置（退款路由服务侧 JWT 校验，与网关层形成纵深防御）
 Auth:

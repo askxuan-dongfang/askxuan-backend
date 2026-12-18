@@ -16,8 +16,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
-// The hosted garden is a platform-only simulation. Prices are CNY fen, never
-// converted from a client-supplied currency, provider or amount.
+// The platform, not a visitor, defines the item and its price in CNY fen.
 type GardenProduct struct {
 	SKU      string `json:"sku"`
 	Title    string `json:"title"`
@@ -53,12 +52,14 @@ var gardenProducts = []GardenProduct{
 }
 
 type GardenDetails struct {
-	Caption string `json:"caption,omitempty"`
-	By      string `json:"by,omitempty"`
-	Subject string `json:"subject,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Born    string `json:"born,omitempty"`
-	Died    string `json:"died,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Remind     bool   `json:"remind,omitempty"`
+	Caption    string `json:"caption,omitempty"`
+	By         string `json:"by,omitempty"`
+	Subject    string `json:"subject,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Born       string `json:"born,omitempty"`
+	Died       string `json:"died,omitempty"`
 }
 type GardenRequest struct {
 	RequestID string        `json:"requestId"`
@@ -70,6 +71,11 @@ type GardenRequest struct {
 	Action    string        `json:"action"`
 }
 type GardenOrder struct {
+	PublicID    string        `db:"public_id" json:"publicId,omitempty"`
+	Visibility  string        `db:"visibility" json:"visibility"`
+	Reminders   bool          `db:"reminders" json:"reminders"`
+	Mode        string        `db:"mode" json:"mode"`
+	Incense     int64         `db:"incense" json:"incense"`
 	No          string        `db:"order_no" json:"orderNo"`
 	SKU         string        `db:"sku" json:"sku"`
 	Title       string        `db:"title" json:"title"`
@@ -87,14 +93,17 @@ type GardenOrder struct {
 }
 
 func (s *Store) Garden(ctx context.Context, user string) (map[string]any, error) {
-	if !s.Mock || s.Stripe != nil {
+	mode := s.gardenMode()
+	if mode == "" {
 		return nil, balance.ErrUnavailable
 	}
 	rows := []GardenOrder{}
-	err := s.DB.QueryRowsPartialCtx(ctx, &rows, `SELECT order_no,sku,title,category,site,hall,amount_cents,details,equipped,
+	err := s.DB.QueryRowsPartialCtx(ctx, &rows, `SELECT o.order_no,o.sku,o.title,o.category,o.site,o.hall,o.amount_cents,o.details,o.equipped,
+ COALESCE(e.public_id,'') public_id,COALESCE(e.visibility,'private') visibility,COALESCE(e.reminders,0) reminders,COALESCE(e.mode,'mock') mode,
+ (SELECT COUNT(*) FROM garden_incense i WHERE i.order_no=o.order_no) incense,
  IF(status='paid' AND valid_until<=NOW(),'expired',status) state,
  UNIX_TIMESTAMP(created_at) created,COALESCE(UNIX_TIMESTAMP(paid_at),0) paid,COALESCE(UNIX_TIMESTAMP(valid_until),0) expires
- FROM garden_order WHERE user_id=? ORDER BY id DESC`, user)
+ FROM garden_order o LEFT JOIN garden_exhibit e ON e.order_no=o.order_no WHERE o.user_id=? ORDER BY o.id DESC`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -103,15 +112,20 @@ func (s *Store) Garden(ctx context.Context, user string) (map[string]any, error)
 			return nil, err
 		}
 	}
-	return map[string]any{"currency": "CNY", "channel": "mock", "products": gardenProducts, "orders": rows}, nil
+	channel := "mock"
+	if s.Stripe != nil {
+		channel = "stripe"
+	}
+	return map[string]any{"currency": "CNY", "channel": channel, "mode": mode, "products": s.gardenCatalog(), "orders": rows}, nil
 }
 
 func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) (string, error) {
-	if !s.Mock || s.Stripe != nil {
+	mode := s.gardenMode()
+	if mode == "" {
 		return "", balance.ErrUnavailable
 	}
 	var item GardenProduct
-	for _, p := range gardenProducts {
+	for _, p := range s.gardenCatalog() {
 		if p.SKU == r.SKU {
 			item = p
 			break
@@ -121,10 +135,32 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 	if r.Site >= 21 && r.Site < 29 {
 		halls = []int{6, 5, 2, 3, 2, 2, 1, 1}[r.Site-21]
 	}
-	if _, err := uuid.Parse(r.RequestID); err != nil || item.SKU == "" || r.Site < 0 || r.Site >= 29 || r.Hall < 0 || r.Hall >= halls {
+	if _, err := uuid.Parse(r.RequestID); err != nil || item.SKU == "" || r.Site < 21 || r.Site >= 29 || r.Hall < 0 || r.Hall >= halls {
 		return "", common.ErrParam
 	}
 	d := r.Details
+	visibility := d.Visibility
+	if visibility == "" {
+		visibility = "private"
+	}
+	switch visibility {
+	case "private":
+	case "link":
+		if item.Category != "memory" {
+			return "", common.ErrParam
+		}
+	case "public":
+		switch item.Category {
+		case "lamp", "lantern", "incense", "offering", "bell", "memory":
+		default:
+			return "", common.ErrParam
+		}
+	default:
+		return "", common.ErrParam
+	}
+	if d.Remind && (item.Category != "memory" || d.Died == "") {
+		return "", common.ErrParam
+	}
 	d.Name = strings.TrimSpace(d.Name)
 	d.By = strings.TrimSpace(d.By)
 	d.Caption = strings.TrimSpace(d.Caption)
@@ -150,7 +186,13 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 		return "", err
 	}
 	no := "WX" + strings.ReplaceAll(uuid.NewString(), "-", "")[:29]
-	_, err = s.DB.ExecCtx(ctx, `INSERT INTO garden_order(order_no,user_id,request_id,site,hall,sku,title,category,amount_cents,days,details) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, no, user, r.RequestID, r.Site, r.Hall, item.SKU, item.Title, item.Category, item.Cents, item.Days, string(data))
+	err = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		if _, e := tx.ExecCtx(ctx, `INSERT INTO garden_order(order_no,user_id,request_id,site,hall,sku,title,category,amount_cents,days,details) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, no, user, r.RequestID, r.Site, r.Hall, item.SKU, item.Title, item.Category, item.Cents, item.Days, string(data)); e != nil {
+			return e
+		}
+		_, e := tx.ExecCtx(ctx, `INSERT INTO garden_exhibit(order_no,public_id,mode,site,visibility,reminders) VALUES(?,?,?,?,?,?)`, no, uuid.NewString(), mode, r.Site, visibility, d.Remind)
+		return e
+	})
 	if err == nil {
 		return no, nil
 	}
@@ -159,13 +201,14 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 		return "", err
 	}
 	var existing struct {
+		Mode    string `db:"mode"`
 		No      string `db:"order_no"`
 		SKU     string `db:"sku"`
 		Site    int    `db:"site"`
 		Hall    int    `db:"hall"`
 		Details string `db:"details"`
 	}
-	err = s.DB.QueryRowCtx(ctx, &existing, `SELECT order_no,sku,site,hall,details FROM garden_order WHERE user_id=? AND request_id=?`, user, r.RequestID)
+	err = s.DB.QueryRowCtx(ctx, &existing, `SELECT o.order_no,sku,o.site,hall,details,COALESCE(e.mode,'mock') mode FROM garden_order o LEFT JOIN garden_exhibit e ON e.order_no=o.order_no WHERE user_id=? AND request_id=?`, user, r.RequestID)
 	if errors.Is(err, sqlx.ErrNotFound) {
 		return "", common.NewBizError(40902, "已有此物品或待付订单，请查看万象记录")
 	}
@@ -173,21 +216,26 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 		return "", err
 	}
 	var saved GardenDetails
-	if json.Unmarshal([]byte(existing.Details), &saved) != nil || existing.SKU != r.SKU || existing.Site != r.Site || existing.Hall != r.Hall || saved != d {
+	if json.Unmarshal([]byte(existing.Details), &saved) != nil || existing.Mode != mode || existing.SKU != r.SKU || existing.Site != r.Site || existing.Hall != r.Hall || saved != d {
 		return "", balance.ErrConflict
 	}
 	return existing.No, nil
 }
 
 func (s *Store) ChangeGarden(ctx context.Context, user string, r GardenRequest) error {
-	if !s.Mock || s.Stripe != nil {
+	if s.gardenMode() == "" {
 		return balance.ErrUnavailable
 	}
 	if r.OrderNo == "" || len(r.OrderNo) > 32 {
 		return common.ErrParam
 	}
 	switch r.Action {
+	case "hide", "publish", "link", "remind", "silence":
+		return s.changeExhibit(ctx, user, r)
 	case "refund":
+		if !s.Mock {
+			return balance.ErrUnavailable
+		}
 		p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, "garden_order:"+r.OrderNo)
 		if errors.Is(err, sqlx.ErrNotFound) {
 			return common.ErrForbidden
@@ -201,11 +249,16 @@ func (s *Store) ChangeGarden(ctx context.Context, user string, r GardenRequest) 
 		_, err = model.AtomicMockRefund(ctx, s.DB, p.Id, p.Amount, "万象模拟退款")
 		return err
 	case "cancel", "failed":
+		if !s.Mock && r.Action == "failed" {
+			return common.ErrParam
+		}
 		next := "cancelled"
 		if r.Action == "failed" {
 			next = "failed"
 		}
-		result, err := s.DB.ExecCtx(ctx, "UPDATE garden_order SET status=? WHERE order_no=? AND user_id=? AND status='pending'", next, r.OrderNo, user)
+		result, err := s.DB.ExecCtx(ctx, `UPDATE garden_order o LEFT JOIN garden_exhibit e ON e.order_no=o.order_no SET o.status=?
+      WHERE o.order_no=? AND o.user_id=? AND o.status='pending' AND COALESCE(e.mode,'mock')=?
+       AND NOT EXISTS(SELECT 1 FROM payment p WHERE p.idempotency_key=CONCAT('garden_order:',o.order_no) AND p.status='pending')`, next, r.OrderNo, user, s.gardenMode())
 		if err != nil {
 			return err
 		}
@@ -216,7 +269,7 @@ func (s *Store) ChangeGarden(ctx context.Context, user string, r GardenRequest) 
 	case "equip", "remove":
 		return s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 			var category string
-			err := tx.QueryRowCtx(ctx, &category, `SELECT category FROM garden_order WHERE user_id=? AND order_no=? AND status='paid' AND category IN ('outfit','beads','wood') FOR UPDATE`, user, r.OrderNo)
+			err := tx.QueryRowCtx(ctx, &category, `SELECT category FROM garden_order o LEFT JOIN garden_exhibit e ON e.order_no=o.order_no WHERE o.user_id=? AND o.order_no=? AND o.status='paid' AND category IN ('outfit','beads','wood') AND COALESCE(e.mode,'mock')=? FOR UPDATE`, user, r.OrderNo, s.gardenMode())
 			if errors.Is(err, sqlx.ErrNotFound) {
 				return common.ErrForbidden
 			}

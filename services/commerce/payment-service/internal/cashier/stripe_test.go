@@ -24,6 +24,8 @@ type simulatedStripe struct {
 	state       string
 	total       int64
 	refundState string
+	garden      bool
+	amount      int64
 }
 
 func (f *simulatedStripe) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -32,11 +34,18 @@ func (f *simulatedStripe) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	path := req.URL.Path
 	var body string
+	if f.amount == 0 {
+		f.amount = 990
+	}
+	amount := fmt.Sprint(f.amount)
 	switch {
 	case strings.HasPrefix(path, "/v1/checkout/sessions"):
 		if path == "/v1/checkout/sessions" {
 			f.ref = req.Form.Get("client_reference_id")
-			if f.ref == "" || req.Form.Get("payment_method_types[0]") != "card" || req.Form.Get("payment_method_types[1]") != "" || req.Form.Get("line_items[0][price_data][unit_amount]") != "990" || req.Form.Get("line_items[0][price_data][currency]") != "cny" || req.Header.Get("Idempotency-Key") != "checkout:"+f.ref || !strings.HasPrefix(req.Form.Get("success_url"), "https://shop.example/c/payments/return?payment=") {
+			if f.garden && (req.Form.Get("adaptive_pricing[enabled]") != "true" || !strings.Contains(req.Form.Get("line_items[0][price_data][product_data][name]"), "万象")) {
+				f.t.Fatal("wrong garden checkout")
+			}
+			if f.ref == "" || req.Form.Get("payment_method_types[0]") != "card" || req.Form.Get("payment_method_types[1]") != "" || req.Form.Get("line_items[0][price_data][unit_amount]") != amount || req.Form.Get("line_items[0][price_data][currency]") != "cny" || req.Header.Get("Idempotency-Key") != "checkout:"+f.ref || !strings.HasPrefix(req.Form.Get("success_url"), "https://shop.example/c/payments/return?payment=") {
 				f.t.Fatalf("unexpected checkout payload: %v", req.Form)
 			}
 			f.state = "open"
@@ -50,10 +59,10 @@ func (f *simulatedStripe) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		body = fmt.Sprintf(`{"object":"checkout.session","id":"cs_%s","mode":"payment","currency":"cny","client_reference_id":"%s","amount_total":%d,"status":"%s","payment_status":"%s","livemode":false,"payment_intent":"pi_%s","url":"https://checkout.stripe.com/c/pay/test"}`, f.ref, f.ref, f.total, f.state, paid, f.ref)
 	case strings.HasPrefix(path, "/v1/refunds"):
-		if req.Method == "POST" && (req.Form.Get("payment_intent") != "pi_"+f.ref || req.Form.Get("amount") != "990" || !strings.HasPrefix(req.Header.Get("Idempotency-Key"), "refund:RF")) {
+		if req.Method == "POST" && (req.Form.Get("payment_intent") != "pi_"+f.ref || req.Form.Get("amount") != amount || !strings.HasPrefix(req.Header.Get("Idempotency-Key"), "refund:RF")) {
 			f.t.Fatal("wrong refund request")
 		}
-		body = fmt.Sprintf(`{"object":"refund","id":"re_%s","status":"%s","payment_intent":"pi_%s","amount":990,"currency":"cny"}`, f.ref, f.refundState, f.ref)
+		body = fmt.Sprintf(`{"object":"refund","id":"re_%s","status":"%s","payment_intent":"pi_%s","amount":%d,"currency":"cny"}`, f.ref, f.refundState, f.ref, f.amount)
 	default:
 		return nil, fmt.Errorf("unhandled Stripe test request %s", path)
 	}

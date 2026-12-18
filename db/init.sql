@@ -2949,3 +2949,29 @@ CREATE TABLE IF NOT EXISTS askxuan_payment.garden_order (
   UNIQUE KEY garden_ownership(user_id,owned_sku),
   KEY garden_history(user_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- New garden orders carry their own channel and sharing preferences.
+-- No existing order is enrolled, shared, or converted to a card purchase.
+CREATE TABLE IF NOT EXISTS askxuan_payment.garden_exhibit (
+  order_no VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  public_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  mode VARCHAR(16) CHARACTER SET ascii NOT NULL,
+  site SMALLINT UNSIGNED NOT NULL,
+  visibility VARCHAR(10) CHARACTER SET ascii NOT NULL DEFAULT 'private',
+  reminders TINYINT NOT NULL DEFAULT 0,
+  KEY garden_by_site(site,mode,visibility,order_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS askxuan_payment.garden_incense (
+  order_no VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  visitor VARCHAR(64) NOT NULL,
+  visited_on DATE NOT NULL,
+  PRIMARY KEY (order_no,visitor,visited_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Explicitly linked customer identities only. No linkage by matching legacy emails.
+CREATE TABLE IF NOT EXISTS askxuan_auth.google_customer_identity (
+  subject VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  user_id BIGINT NOT NULL UNIQUE,
+  linked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;

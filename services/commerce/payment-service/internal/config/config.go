@@ -17,13 +17,15 @@ type RabbitMQConf struct {
 
 // Credentials are mounted files. Only approved, self-operated items can use Checkout.
 type StripeConfig struct {
-	Enabled           bool    `json:",default=false"`
-	Live              bool    `json:",default=false"`
-	APIKeyFile        string  `json:",optional"`
-	WebhookSecretFile string  `json:",optional"`
-	ReturnOrigin      string  `json:",optional"`
-	ProductIDs        []int64 `json:",optional"`
-	MaterialIDs       []int64 `json:",optional"`
+	Enabled               bool     `json:",default=false"`
+	Live                  bool     `json:",default=false"`
+	APIKeyFile            string   `json:",optional"`
+	WebhookSecretFile     string   `json:",optional"`
+	ReturnOrigin          string   `json:",optional"`
+	ProductIDs            []int64  `json:",optional"`
+	GardenSKUs            []string `json:",optional"`
+	GardenAdaptivePricing bool     `json:",default=false"`
+	MaterialIDs           []int64  `json:",optional"`
 }
 
 // Config payment 服务配置

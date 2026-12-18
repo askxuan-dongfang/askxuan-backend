@@ -78,12 +78,8 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 			return err
 		}
 		if p.OrderType == "garden_order" {
-			res, err := tx.ExecCtx(ctx, `UPDATE garden_order SET status='refunded',equipped=0,valid_until=NOW() WHERE order_no=? AND user_id=? AND status='paid'`, p.OrderNo, p.User)
-			if err != nil {
+			if err := RevokeGarden(ctx, tx, p.OrderNo, p.User); err != nil {
 				return err
-			}
-			if n, _ := res.RowsAffected(); n != 1 {
-				return common.ErrStatusInvalid
 			}
 		}
 		if err := points.Reverse(ctx, tx, paymentID, result.Id); err != nil {
@@ -97,4 +93,15 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 		return mqoutbox.Enqueue(ctx, tx, "payment:"+p.No+":refunded", "payment", p.No, "payment.refunded", "payment.events", "", string(body))
 	})
 	return &result, err
+}
+
+func RevokeGarden(ctx context.Context, tx sqlx.Session, orderNo, user string) error {
+	result, err := tx.ExecCtx(ctx, `UPDATE garden_order SET status='refunded',equipped=0,valid_until=NOW() WHERE order_no=? AND user_id=? AND status='paid'`, orderNo, user)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return common.ErrStatusInvalid
+	}
+	return nil
 }

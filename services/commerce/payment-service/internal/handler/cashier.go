@@ -49,6 +49,31 @@ func registerCashier(server *rest.Server, s *svc.ServiceContext) {
 		}
 		common.Ok(w, result)
 	})
+	add("GET", "garden/hall", func(w http.ResponseWriter, r *http.Request) {
+		site, err := strconv.Atoi(r.URL.Query().Get("site"))
+		if err != nil {
+			common.JsonError(w, common.ErrParam)
+			return
+		}
+		result, err := s.Cashier.GardenHall(r.Context(), user(r), site)
+		if err != nil {
+			cashError(w, err)
+			return
+		}
+		common.Ok(w, result)
+	})
+	add("POST", "garden/visit", func(w http.ResponseWriter, r *http.Request) {
+		var input cashier.GardenVisit
+		if !decode(w, r, &input) {
+			return
+		}
+		result, err := s.Cashier.GardenVisit(r.Context(), user(r), input)
+		if err != nil {
+			cashError(w, err)
+			return
+		}
+		common.Ok(w, result)
+	})
 	add("POST", "garden/orders", func(w http.ResponseWriter, r *http.Request) {
 		var input cashier.GardenRequest
 		if !decode(w, r, &input) {

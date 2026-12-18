@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/askxuan/payment-service/internal/balance"
@@ -52,6 +53,18 @@ func checkGardenPayments(t *testing.T, db sqlx.SqlConn) {
 	}
 	if _, err = db.ExecCtx(ctx, string(ddl)); err != nil {
 		t.Fatal(err)
+	}
+	schema, err := os.ReadFile("../../../../../scripts/db/20261218_garden_exhibit.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range strings.Split(string(schema), ";") {
+		if strings.TrimSpace(stmt) == "" {
+			continue
+		}
+		if _, err := db.ExecCtx(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := Store{DB: db, Mock: true}
 	for _, item := range gardenProducts {
