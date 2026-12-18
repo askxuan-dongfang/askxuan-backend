@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/askxuan/ai-service/internal/agentops"
+	"github.com/askxuan/ai-service/internal/logic"
 	"github.com/askxuan/ai-service/internal/svc"
 	"github.com/askxuan/common"
 	"github.com/zeromicro/go-zero/rest"
@@ -16,6 +17,10 @@ import (
 )
 
 func registerAgentOperations(server *rest.Server, s *svc.ServiceContext) {
+	if s.AgentOps != nil {
+		s.AgentOps.ReportPreview = logic.PreviewReport(s)
+	}
+	registerStudioFeedback(server, s)
 	for _, op := range []struct{ method, path, action string }{
 		{"GET", "", "workspace"}, {"PUT", "", "save"}, {"POST", "/rollback", "rollback"},
 		{"GET", "/debug", "debug-list"}, {"POST", "/debug", "debug-start"}, {"GET", "/debug/:id", "debug-get"}, {"POST", "/debug/:id/resume", "debug-resume"}, {"POST", "/debug/:id/cancel", "debug-cancel"},
@@ -47,7 +52,11 @@ func agentOperationsHandler(s *svc.ServiceContext, action string) http.HandlerFu
 			return
 		}
 		read := func(v any) bool {
-			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 262144))
+			limit := int64(262144)
+			if action == "debug-start" {
+				limit = 1024 * 1024
+			}
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 			d.DisallowUnknownFields()
 			if d.Decode(v) != nil {
 				common.JsonError(w, common.ErrParam)
@@ -89,12 +98,13 @@ func agentOperationsHandler(s *svc.ServiceContext, action string) http.HandlerFu
 		switch action {
 		case "evaluation-start":
 			var req struct {
-				Revision int64 `json:"revision"`
+				Revision int64            `json:"revision"`
+				Preview  *agentops.Config `json:"preview,omitempty"`
 			}
 			if !read(&req) {
 				return
 			}
-			v, err := m.StartEvaluation(r.Context(), req.Revision, actor)
+			v, err := m.EvaluateConfig(r.Context(), req.Revision, actor, req.Preview)
 			finish(v, err)
 		case "evaluation-list", "evaluation-get":
 			repo, ok := m.Repo.(*agentops.SQLRepository)

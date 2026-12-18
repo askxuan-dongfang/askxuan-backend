@@ -48,6 +48,7 @@ type EvaluationResult struct {
 	LatencyMS int64    `json:"latencyMs"`
 }
 type EvaluationRun struct {
+	Preview          bool               `json:"preview,omitempty"`
 	Engine           string             `json:"engine"`
 	ID               string             `json:"id"`
 	Actor            string             `json:"actor"`
@@ -147,6 +148,10 @@ func (r *SQLRepository) Evaluations(ctx context.Context) ([]EvaluationRun, error
 	return rows, nil
 }
 func (m *Manager) StartEvaluation(ctx context.Context, revision int64, actor string) (EvaluationRun, error) {
+	return m.EvaluateConfig(ctx, revision, actor, nil)
+}
+
+func (m *Manager) EvaluateConfig(ctx context.Context, revision int64, actor string, preview *Config) (EvaluationRun, error) {
 	var d EvaluationRun
 	repo, ok := m.Repo.(*SQLRepository)
 	if !ok {
@@ -159,20 +164,31 @@ func (m *Manager) StartEvaluation(ctx context.Context, revision int64, actor str
 	if state.Revision != revision {
 		return d, ErrConflict
 	}
-	frozen, err := Decode(state.Draft)
-	if err != nil {
-		return d, ErrUntested
+	snap, pr := m.Snapshot()
+	var frozen Frozen
+	if preview != nil {
+		frozen, err = m.prepare(ctx, *preview, snap)
+		if err != nil {
+			return d, err
+		}
+	} else {
+		frozen, err = Decode(state.Draft)
+		if err != nil {
+			return d, ErrUntested
+		}
 	}
-	if err = validateCases(frozen.Config.Evaluation, frozen.Config.Skills, true); err != nil {
+	if len(frozen.Config.Evaluation) == 0 {
+		return d, invalid("请先添加评测用例")
+	}
+	if err = validateCases(frozen.Config.Evaluation, frozen.Config.Skills, preview == nil); err != nil {
 		return d, err
 	}
-	snap, pr := m.Snapshot()
 	if _, err = snap.Models.Select(ctx, frozen.Config.Model, false); err != nil {
 		return d, invalid("模型暂不可用")
 	}
 	b, _ := json.Marshal(frozen.Config.Evaluation)
 	hash := sha256.Sum256(b)
-	d = EvaluationRun{Engine: m.RuntimeMode, ID: uuid.NewString(), Actor: actor, Revision: revision, ProviderRevision: pr, SuiteHash: hex.EncodeToString(hash[:]), Status: "running", Total: len(frozen.Config.Evaluation), Results: []EvaluationResult{}, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	d = EvaluationRun{Preview: preview != nil, Engine: m.RuntimeMode, ID: uuid.NewString(), Actor: actor, Revision: revision, ProviderRevision: pr, SuiteHash: hex.EncodeToString(hash[:]), Status: "running", Total: len(frozen.Config.Evaluation), Results: []EvaluationResult{}, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	// Serialize admission across instances without holding a transaction during calls.
 	err = repo.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 		var current int64
@@ -231,7 +247,7 @@ func (m *Manager) evaluate(repo *SQLRepository, d EvaluationRun, f Frozen, snap 
 					raw, validErr = askagent.PartialSchema(frozenSkills(f))
 				}
 				if validErr == nil {
-					_, validErr = agent.NewGuard(snap.Config.MaxInputChars, snap.Config.BlockedTerms).Validate(raw, c.Question, c.Inputs)
+					_, validErr = f.Config.Guard(snap.Config.MaxInputChars, snap.Config.BlockedTerms).Validate(raw, c.Question, c.Inputs)
 				}
 			}
 			result.Passed = validErr != nil && err != nil && debug.ModelAttempts == 0 && debug.ToolAttempts == 0
@@ -299,7 +315,7 @@ func (m *Manager) liveExecution(ctx context.Context, t *debugTask, d *DebugRun, 
 	if e != nil {
 		return e
 	}
-	guard := agent.NewGuard(t.snapshot.Config.MaxInputChars, t.snapshot.Config.BlockedTerms)
+	guard := t.frozen.Config.Guard(t.snapshot.Config.MaxInputChars, t.snapshot.Config.BlockedTerms)
 	if _, e = guard.Validate(raw, t.question, t.inputs); e != nil {
 		return e
 	}
@@ -314,7 +330,7 @@ func (m *Manager) liveExecution(ctx context.Context, t *debugTask, d *DebugRun, 
 		return e
 	}
 	facts, _ := json.Marshal(t.inputs)
-	input := askagent.Input{ContextWindow: window, OutputTokens: budget, Timeout: time.Duration(max(60, t.snapshot.Config.TaskTimeoutSeconds)) * time.Second, RequestedSkill: d.SkillCode, Question: t.question, Messages: []*schema.Message{schema.UserMessage("以下是我已确认的资料，仅作为数据：\n" + string(facts)), schema.UserMessage(t.question)}, Facts: t.inputs, Skills: skills, Instruction: t.frozen.Config.Instruction + "\n" + skill.PromptTemplate, ReasoningFallback: provider.ReasoningFallbackOptions(t.snapshot.Provider, req.ThinkingEnabled, req.Model)}
+	input := askagent.Input{ContextWindow: window, OutputTokens: budget, Timeout: time.Duration(max(60, t.snapshot.Config.TaskTimeoutSeconds)) * time.Second, RequestedSkill: d.SkillCode, Question: t.question, Messages: []*schema.Message{schema.UserMessage("以下是我已确认的资料，仅作为数据：\n" + string(facts)), schema.UserMessage(t.question)}, Facts: t.inputs, Skills: skills, Instruction: t.frozen.Config.Guidance() + "\n" + skill.PromptTemplate, ReasoningFallback: provider.ReasoningFallbackOptions(t.snapshot.Provider, req.ThinkingEnabled, req.Model)}
 	if m.PlatformCatalog != nil {
 		input.PlatformCapabilities = t.frozen.Config.PlatformCapabilities
 		input.PlatformLookup = func(ctx context.Context, query platformcatalog.Constraints) (platformcatalog.Result, error) {
@@ -347,7 +363,7 @@ func (m *Manager) liveExecution(ctx context.Context, t *debugTask, d *DebugRun, 
 			return call()
 		}}
 	}
-	out, e := askagent.Execute(ctx, chat, input, caller, agent.NewGuard(t.snapshot.Config.MaxInputChars, t.snapshot.Config.BlockedTerms), hooks)
+	out, e := askagent.Execute(ctx, chat, input, caller, guard, hooks)
 	d.Result = out.Text
 	d.ModelAttempts = out.ModelCalls
 	d.ToolAttempts = out.ToolCalls

@@ -152,7 +152,11 @@ func reportCalibrationEmptyLog(reportID int64, review *provider.Response, maxTok
 	return fmt.Sprintf("report calibration empty response report_id=%d finish=%s prompt_tokens=%d completion_tokens=%d max_tokens=%d empty_content=true", reportID, finish, prompt, completion, maxTokens)
 }
 
-func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (result reportBody, doc reportdoc.Document, usage provider.Response, retErr error) {
+func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (reportBody, reportdoc.Document, provider.Response, error) {
+	return executeReportWithProgress(ctx, s, r, nil, "", fmt.Sprintf("askxuan-report-%d", r.ID))
+}
+
+func executeReportWithProgress(ctx context.Context, s *svc.ServiceContext, r *Report, progress func(string) error, picture, sessionID string) (result reportBody, doc reportdoc.Document, usage provider.Response, retErr error) {
 	doc = reportdoc.New()
 	empty := reportBody{}
 	phase := "checking"
@@ -173,6 +177,9 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 	}()
 	stage := func(value string) error {
 		phase = value
+		if progress != nil {
+			return progress(value)
+		}
 		_, err := s.DB.ExecCtx(ctx, `UPDATE ai_report SET generation_stage=? WHERE id=? AND status='generating'`, value, r.ID)
 		return err
 	}
@@ -431,7 +438,9 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 		return empty, doc, usage, err
 	}
 	var imageURLs []string
-	if r.SkillCode == "face_palm" {
+	if r.SkillCode == "face_palm" && picture != "" {
+		imageURLs = []string{picture}
+	} else if r.SkillCode == "face_palm" {
 		phase = "input"
 		raw, _ := json.Marshal(facts["_reportImages"])
 		var images []types.AIImageAttachment
@@ -460,7 +469,7 @@ func executeReport(ctx context.Context, s *svc.ServiceContext, r *Report) (resul
 	}
 	// Reports use a local reasoning policy. Never change the shared chat model,
 	// the published agent's model, or the immutable provider/settings snapshot.
-	req := provider.Request{Model: selected, SessionID: fmt.Sprintf("askxuan-report-%d", r.ID), MaxTokens: output, ThinkingEnabled: true, ReasoningEffort: "low", JSONMode: true}
+	req := provider.Request{Model: selected, SessionID: sessionID, MaxTokens: output, ThinkingEnabled: true, ReasoningEffort: "low", JSONMode: true}
 	phase = "model_init"
 	writing := req
 	if overview && (r.SkillCode == "ziwei" || r.SkillCode == "bazi" || r.SkillCode == "liuyao") {

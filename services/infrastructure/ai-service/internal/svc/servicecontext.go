@@ -139,11 +139,18 @@ func (s *ServiceContext) AskRuntimeFor(ctx context.Context, subject string) (*Se
 	if f == nil {
 		return s, nil
 	}
+	return s.WithAssistant(*f, version), nil
+}
+
+// WithAssistant pins one immutable set of policies for a user request or admin preview.
+func (s *ServiceContext) WithAssistant(f agentops.Frozen, version int64) *ServiceContext {
 	result := *s
+	result.Guard = f.Config.Guard(s.AIConfig.MaxInputChars, s.AIConfig.BlockedTerms)
+	f.Skills = append([]model.AISkill(nil), f.Skills...)
 	for i := range f.Skills {
-		f.Skills[i].PromptTemplate = f.Config.Instruction + "\n" + f.Skills[i].PromptTemplate
+		f.Skills[i].PromptTemplate = f.Config.Guidance() + "\n" + f.Skills[i].PromptTemplate
 	}
-	result.SkillModel = &agentops.SkillView{Frozen: *f, Version: version}
+	result.SkillModel = &agentops.SkillView{Frozen: f, Version: version}
 	result.PublishedAgent = &f.Config
 	result.AgentDefaultModel = f.Config.Model
 	result.AgentVersion = version
@@ -158,7 +165,7 @@ func (s *ServiceContext) AskRuntimeFor(ctx context.Context, subject string) (*Se
 	if result.AIConfig.MaxOutputTokens <= 0 || f.Config.MaxOutputTokens < result.AIConfig.MaxOutputTokens {
 		result.AIConfig.MaxOutputTokens = f.Config.MaxOutputTokens
 	}
-	return &result, nil
+	return &result
 }
 
 func (s *ServiceContext) Runtime() *ServiceContext {

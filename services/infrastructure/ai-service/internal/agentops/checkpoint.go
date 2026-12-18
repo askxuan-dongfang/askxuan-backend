@@ -159,7 +159,7 @@ func (m *Manager) resumePersistent(ctx context.Context, actor, id, interrupt str
 	if err != nil {
 		return err
 	}
-	guard := agent.NewGuard(snap.Config.MaxInputChars, snap.Config.BlockedTerms)
+	guard := v.Frozen.Config.Guard(snap.Config.MaxInputChars, snap.Config.BlockedTerms)
 	cfg, err := agent.ParseToolConfig(skill.ToolConfig)
 	if err != nil {
 		return err
@@ -184,7 +184,7 @@ func (m *Manager) resumePersistent(ctx context.Context, actor, id, interrupt str
 	if err != nil {
 		return err
 	}
-	h, err := einopoc.NewConfigured(ctx, chat, []tool.BaseTool{bound}, guard, einopoc.Limits{ModelCalls: 4, ToolCalls: 4, Timeout: 45 * time.Second}, v.Frozen.Config.Instruction+"\n"+skill.PromptTemplate)
+	h, err := einopoc.NewConfigured(ctx, chat, []tool.BaseTool{bound}, guard, einopoc.Limits{ModelCalls: 4, ToolCalls: 4, Timeout: 45 * time.Second}, v.Frozen.Config.Guidance()+"\n"+skill.PromptTemplate)
 	if err != nil {
 		return err
 	}
