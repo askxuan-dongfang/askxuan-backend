@@ -119,15 +119,20 @@ func (l *LoginLogic) IssueCustomer(id int64, verifiedHash ...string) (*types.Log
 		imCancel()
 	}
 
+	firstLogin := false
+	if l.svcCtx.Accounts != nil {
+		firstLogin = l.svcCtx.Accounts.TakeNicknamePrompt(l.ctx, u.Id)
+	}
 	return &types.LoginResp{
 		AccessToken:  access,
 		RefreshToken: refresh,
 		ExpiresIn:    l.svcCtx.Config.Auth.AccessExpire,
 		UserInfo: types.UserInfo{
-			UserId:   u.Id,
-			Nickname: u.Nickname,
-			Avatar:   u.Avatar,
-			Mobile:   u.Mobile,
+			FirstLogin: firstLogin,
+			UserId:     u.Id,
+			Nickname:   u.Nickname,
+			Avatar:     u.Avatar,
+			Mobile:     u.Mobile,
 		},
 		IMToken: imToken,
 	}, nil

@@ -117,3 +117,16 @@ func TestChallengeAndSessionIntegration(t *testing.T) {
 		t.Fatal("logout did not revoke")
 	}
 }
+
+func TestNewUsername(t *testing.T) {
+	for _, value := range []string{"1234", "ab3", "abcd_", "中文名1", "a-bc", "a@b.c", "Kerr", strings.Repeat("a", 33)} {
+		if _, err := normalizeUsername(value); err == nil {
+			t.Errorf("accepted %q", value)
+		}
+	}
+	for _, value := range []string{"Flag", "Ab12", strings.Repeat("x", 32)} {
+		if got, err := normalizeUsername(value); err != nil || got != strings.ToLower(value) {
+			t.Errorf("normalize %q: %q %v", value, got, err)
+		}
+	}
+}

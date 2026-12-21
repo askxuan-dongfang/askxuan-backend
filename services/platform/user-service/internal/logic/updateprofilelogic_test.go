@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"encoding/json"
 	"github.com/askxuan/user-service/internal/model"
 	"github.com/askxuan/user-service/internal/types"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -46,5 +47,12 @@ func TestProfileClearAndOmit(t *testing.T) {
 				t.Fatal("mutated source record")
 			}
 		})
+	}
+}
+
+func TestSelfProfileOmitsInternalID(t *testing.T) {
+	b, err := json.Marshal(userToProfile(&model.User{Id: 4, Nickname: "听松"}))
+	if err != nil || strings.Contains(string(b), "userId") || !strings.Contains(string(b), "听松") {
+		t.Fatalf("self profile: %s %v", b, err)
 	}
 }

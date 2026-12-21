@@ -47,7 +47,6 @@ func (l *ProfileLogic) Profile(req *types.ProfileReq) (*types.UserProfile, error
 // userToProfile 将 model.User 转换为 types.UserProfile
 func userToProfile(u *model.User) types.UserProfile {
 	return types.UserProfile{
-		UserId:   u.Id,
 		Nickname: u.Nickname,
 		Avatar:   u.Avatar,
 		Mobile:   u.Mobile,

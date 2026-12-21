@@ -37,6 +37,7 @@ type (
     // UserInfo 用户简要信息
     UserInfo {
         UserId   int64  `json:"userId"`
+        FirstLogin bool `json:"firstLogin,omitempty"`
         Nickname string `json:"nickname"`
         Avatar   string `json:"avatar"`
         Mobile   string `json:"mobile"`

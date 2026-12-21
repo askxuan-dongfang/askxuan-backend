@@ -58,7 +58,7 @@ for db,service in [("temple","master"),("payment","diy"),("user","auth"),("maste
 reward_schema = (root/"scripts/db/20261013_wishes_creator_rewards.sql").read_text()
 start = reward_schema.index("CREATE TABLE IF NOT EXISTS askxuan_diy.creator_reward_policy")
 sql("\n".join(line for line in reward_schema[start:].splitlines() if not line.startswith("GRANT ")))
-for migration in ["20261013_region_tags","20260911_diy_studio","20261020_diy_publication_gate","20260912_chat_experience","20260915_email_identity","20261022_user_session_revision","20261022_admin_rbac","20261022_admin_platform_disabled","20261026_diy_material_modeling","20261016_reward_prizes","20261017_reward_probabilities","20261017_reward_repeat_spins","20261117_reward_pool_prizes","20261201_diy_checkout_request"]:
+for migration in ["20261013_region_tags","20260911_diy_studio","20261020_diy_publication_gate","20260912_chat_experience","20260915_email_identity","20261221_account_username","20261022_user_session_revision","20261022_admin_rbac","20261022_admin_platform_disabled","20261026_diy_material_modeling","20261016_reward_prizes","20261017_reward_probabilities","20261017_reward_repeat_spins","20261117_reward_pool_prizes","20261201_diy_checkout_request"]:
     sql((root/"scripts/db"/(migration+".sql")).read_text())
 sql(Path(__file__).with_name("fixtures.sql").read_text())
 

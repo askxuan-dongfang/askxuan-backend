@@ -28,6 +28,7 @@ Redis:
 # JWT 配置
 Auth:
   AccessSecret: "askxuan-access-secret-change-in-prod"
+  UsernameChangeDays: 30  # 成功修改用户名后的等待天数
   AccessExpire: 7200      # Access Token 2 小时
   RefreshExpire: 604800   # Refresh Token 7 天
 
