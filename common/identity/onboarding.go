@@ -115,9 +115,16 @@ func (s *Accounts) RegisterWork(ctx context.Context, kind, email, username, pass
 	if e != nil {
 		return 0, e
 	}
-	username = strings.ToLower(strings.TrimSpace(username))
-	if !usernamePattern.MatchString(username) {
-		return 0, fmt.Errorf("用户名需以字母开头，包含 4–32 位小写字母、数字或下划线")
+	if kind == "master" {
+		username, e = normalizeUsername(username)
+		if e != nil {
+			return 0, e
+		}
+	} else {
+		username = strings.ToLower(strings.TrimSpace(username))
+		if !legacyUsernamePattern.MatchString(username) {
+			return 0, fmt.Errorf("用户名需以字母开头，包含 4–32 位小写字母、数字或下划线")
+		}
 	}
 	if agreement != AgreementVersion {
 		return 0, fmt.Errorf("请阅读并同意当前用户协议和隐私政策")

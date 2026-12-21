@@ -22,6 +22,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	registerAdminAccess(server, svcCtx)
 	registerAccountDetails(server, svcCtx)
 	registerIdentityHandlers(server, svcCtx)
+	registerSelfAccount(server, svcCtx)
 	registerOnboardingHandlers(server, svcCtx)
 	// CORS 中间件
 	server.Use(middleware.CorsFunc)

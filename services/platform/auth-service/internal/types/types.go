@@ -15,6 +15,7 @@ type LoginReq struct {
 // UserInfo 用户简要信息
 type UserInfo struct {
 	UserId     int64  `json:"userId"`
+	FirstLogin bool   `json:"firstLogin,omitempty"`
 	Nickname   string `json:"nickname"`
 	Avatar     string `json:"avatar"`
 	Mobile     string `json:"mobile"`

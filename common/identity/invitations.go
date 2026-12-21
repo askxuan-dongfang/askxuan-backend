@@ -45,7 +45,7 @@ func (s *Accounts) InviteManagedMaster(ctx context.Context, actor int64, temple,
 		return e
 	}
 	username = strings.ToLower(strings.TrimSpace(username))
-	if !usernamePattern.MatchString(username) {
+	if !legacyUsernamePattern.MatchString(username) {
 		return fmt.Errorf("用户名需为 4–32 位小写字母、数字或下划线，以字母开头")
 	}
 	return s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {

@@ -3,9 +3,9 @@
 from pathlib import Path
 import json,os,secrets,time
 root=Path(__file__).resolve().parent
-ns={};exec(compile((root/'verify.py').read_text().split("name='httpqa_'")[0],str(root/'verify.py'),'exec'),ns)
-ns['BASE']='http://127.0.0.1:58084/api/v1/auth/'
-post,request,ok,proof=ns['post'],ns['request'],ns['ok'],ns['proof']
+import verify
+from verify import post, ok, request, proof
+verify.BASE='http://127.0.0.1:58084/api/v1/auth/'
 origin='http://127.0.0.1:58084/api/v1/auth/onboarding/'
 checks=[]
 def yes(name,value):
@@ -15,9 +15,9 @@ def call(path,body=None,token=None):return request(origin+path,body,token)[1]
 password='Local-onboarding-'+secrets.token_urlsafe(16)
 accounts={}
 for kind in ['master','temple']:
-    username='http_'+kind+'_'+secrets.token_hex(4);email=username+'@example.test'
+    username='http'+kind+secrets.token_hex(4);email=username+'@example.test'
     ok(post('email/code',dict(domain='admin',email=email,purpose=kind+'_register')))
-    code=ns['code_from_mail'](email)
+    code=verify.code_from_mail(email)
     session=ok(post('work/register',dict(kind=kind,email=email,username=username,password=password,code=code,agreementVersion='2026-09-15')))
     token=session['accessToken'];accounts[kind]={'username':username,'email':email,'password':password,'session':session}
     a=ok(call('application',token=token));yes(kind+' draft available',a['status']=='draft')

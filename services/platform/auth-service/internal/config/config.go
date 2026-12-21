@@ -16,9 +16,10 @@ type Config struct {
 	MySQL MySQLConf
 	Redis redis.RedisConf
 	Auth  struct {
-		AccessSecret  string
-		AccessExpire  int64
-		RefreshExpire int64
+		AccessSecret       string
+		AccessExpire       int64
+		RefreshExpire      int64
+		UsernameChangeDays int `json:",default=30,range=[1:3650]"`
 	}
 	IM IMConf
 }

@@ -4,7 +4,7 @@ package types
 
 // UserProfile 用户资料
 type UserProfile struct {
-	UserId   int64  `json:"userId"`
+	UserId   int64  `json:"userId,omitempty"`
 	Nickname string `json:"nickname"`
 	Avatar   string `json:"avatar"`
 	Mobile   string `json:"mobile"`

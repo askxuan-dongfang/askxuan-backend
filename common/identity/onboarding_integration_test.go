@@ -20,7 +20,7 @@ func TestDualTrackOnboardingIntegration(t *testing.T) {
 	r := redis.MustNewRedis(redis.RedisConf{Host: host, Type: "node"})
 	mail := &testMailer{}
 	s := Accounts{DB: db, Challenges: &Challenges{Redis: r, Secret: RandomID()}, Mailer: mail}
-	prefix := "onboard_" + RandomID()[:12]
+	prefix := "onboard" + RandomID()[:12]
 	traditionCode := prefix + "tag"
 	if _, err := db.ExecCtx(ctx, "INSERT INTO askxuan_temple.directory_tag(code,tag_group,belief_code,name,value,status) VALUES (?,'tradition','han_buddhism',?,?,'enabled')", traditionCode, traditionCode, traditionCode); err != nil {
 		t.Fatal(err)

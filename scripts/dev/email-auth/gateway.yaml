@@ -6,7 +6,11 @@ Auth:
 Etcd:
   Hosts: []
   Key: gateway.service
+Security:
+  AuditTarget: 127.0.0.1:58083
 Upstreams:
+  - Prefix: /api/v1/users/profile
+    Target: 127.0.0.1:58082
   - Prefix: /api/v1/auth
     Target: 127.0.0.1:58081
 NoAuthPaths:

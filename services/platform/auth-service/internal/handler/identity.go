@@ -72,16 +72,17 @@ func checkHuman(w http.ResponseWriter, r *http.Request, sc *svc.ServiceContext, 
 }
 
 type identityRequest struct {
-	Kind        string `json:"kind"`
-	Domain      string `json:"domain"`
-	Email       string `json:"email"`
-	Purpose     string `json:"purpose"`
-	Username    string `json:"username"`
-	Password    string `json:"password"`
-	Code        string `json:"code"`
-	Agreement   string `json:"agreementVersion"`
-	CaptchaID   string `json:"captchaId"`
-	CaptchaCode string `json:"captchaCode"`
+	RegistrationMode string `json:"registrationMode"`
+	Kind             string `json:"kind"`
+	Domain           string `json:"domain"`
+	Email            string `json:"email"`
+	Purpose          string `json:"purpose"`
+	Username         string `json:"username"`
+	Password         string `json:"password"`
+	Code             string `json:"code"`
+	Agreement        string `json:"agreementVersion"`
+	CaptchaID        string `json:"captchaId"`
+	CaptchaCode      string `json:"captchaCode"`
 }
 
 func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
@@ -163,6 +164,11 @@ func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
 				id, e := sc.Accounts.Register(r.Context(), q.Email, q.Username, q.Password, q.Code, q.Agreement)
 				if e != nil {
 					identityError(w, e)
+					return
+				}
+				// Older clients still expect a session in the registration response.
+				if q.RegistrationMode == "loginRequired" {
+					common.Ok(w, map[string]bool{"registered": true})
 					return
 				}
 				resp, e := logic.NewLoginLogic(r.Context(), sc).IssueCustomer(id)

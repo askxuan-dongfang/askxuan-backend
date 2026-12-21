@@ -18,7 +18,7 @@ func (s *Accounts) Enroll(ctx context.Context, domain string, id int64, email, u
 		return err
 	}
 	username = strings.ToLower(strings.TrimSpace(username))
-	if !usernamePattern.MatchString(username) {
+	if !legacyUsernamePattern.MatchString(username) {
 		return fmt.Errorf("用户名需以字母开头，包含 4–32 位字母、数字或下划线")
 	}
 	table := "askxuan_user.user"

@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"net/mail"
 	"regexp"
 	"strings"
+
+	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
 // Identity queries contain credential hashes and verified contacts. Never log SQL parameters.
@@ -15,7 +16,7 @@ func init() { sqlx.DisableLog() }
 
 const AgreementVersion = "2026-09-15"
 
-var usernamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{3,31}$`)
+var legacyUsernamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{3,31}$`)
 
 type Account struct {
 	Domain       string `db:"domain"`
@@ -135,9 +136,9 @@ func (s *Accounts) Register(ctx context.Context, email, username, password, code
 	if e != nil {
 		return 0, e
 	}
-	username = strings.ToLower(strings.TrimSpace(username))
-	if !usernamePattern.MatchString(username) {
-		return 0, fmt.Errorf("用户名需以字母开头，包含 4–32 位小写字母、数字或下划线")
+	username, e = normalizeUsername(username)
+	if e != nil {
+		return 0, e
 	}
 	if agreement != AgreementVersion {
 		return 0, fmt.Errorf("请阅读并同意当前用户协议和隐私政策")
@@ -151,7 +152,7 @@ func (s *Accounts) Register(ctx context.Context, email, username, password, code
 	}
 	var id int64
 	e = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		r, e := tx.ExecCtx(ctx, `INSERT INTO askxuan_user.user(mobile,password,nickname,avatar,gender,region,bio,status) VALUES (NULL,'',?,'','unknown','','',1)`, username)
+		r, e := tx.ExecCtx(ctx, `INSERT INTO askxuan_user.user(mobile,password,nickname,avatar,gender,region,bio,status) VALUES (NULL,'',?,'','unknown','','',1)`, randomNickname())
 		if e != nil {
 			return e
 		}
@@ -162,7 +163,7 @@ func (s *Accounts) Register(ctx context.Context, email, username, password, code
 		if _, e = tx.ExecCtx(ctx, `INSERT INTO askxuan_user.user_profile(user_id,preference_tags,total_orders,total_spent,last_active_time) VALUES (?,'',0,0,NOW())`, id); e != nil {
 			return e
 		}
-		_, e = tx.ExecCtx(ctx, `INSERT INTO auth_identity(domain,user_id,username,email,password_hash,agreement_version,verified_at) VALUES ('user',?,?,?,?,?,NOW())`, id, username, email, hash, agreement)
+		_, e = tx.ExecCtx(ctx, `INSERT INTO auth_identity(domain,user_id,username,email,password_hash,agreement_version,verified_at,nickname_pending) VALUES ('user',?,?,?,?,?,NOW(),1)`, id, username, email, hash, agreement)
 		return e
 	})
 	if e != nil {
@@ -215,26 +216,67 @@ func (s *Accounts) Reset(ctx context.Context, domain, email, password, code stri
 	if e != nil {
 		return fmt.Errorf("验证码无效或已过期")
 	}
+	return s.replacePassword(ctx, a, hash)
+}
+
+func (s *Accounts) ChangePassword(ctx context.Context, domain string, id int64, current, next string) error {
+	if e := s.Challenges.Limit(ctx, "change-password", fmt.Sprintf("%s:%d", domain, id), 10, 600); e != nil {
+		return e
+	}
+	a := &Account{Domain: domain, UserID: id}
+	err := s.DB.QueryRowCtx(ctx, &a.PasswordHash, "SELECT password_hash FROM auth_identity WHERE domain=? AND user_id=?", domain, id)
+	if domain == "admin" && errors.Is(err, sqlx.ErrNotFound) {
+		err = s.DB.QueryRowCtx(ctx, &a.PasswordHash, "SELECT password FROM admin_account WHERE id=?", id)
+	}
+	if err != nil {
+		return fmt.Errorf("暂时无法读取登录账号")
+	}
+	if !CheckPassword(a.PasswordHash, current) {
+		return fmt.Errorf("当前密码不正确")
+	}
+	if current == next {
+		return fmt.Errorf("新密码不能与当前密码相同")
+	}
+	hash, err := HashPassword(next)
+	if err != nil {
+		return err
+	}
+	return s.replacePassword(ctx, a, hash)
+}
+
+func (s *Accounts) replacePassword(ctx context.Context, a *Account, hash string) error {
 	// Bump the session epoch before updating the password; fail closed if Redis is unavailable.
-	if _, e = s.Challenges.Redis.IncrCtx(ctx, EpochKey(domain, a.UserID)); e != nil {
+	if _, e := s.Challenges.Redis.IncrCtx(ctx, EpochKey(a.Domain, a.UserID)); e != nil {
 		return fmt.Errorf("会话服务暂不可用")
 	}
-	e = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		if _, err := tx.ExecCtx(ctx, `UPDATE auth_identity SET password_hash=? WHERE domain=? AND user_id=?`, hash, domain, a.UserID); err != nil {
+	e := s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
+		if a.Domain == "admin" {
+			// AdminLogin uses the verified identity first, then the original account if there is no link.
+			result, err := tx.ExecCtx(ctx, `UPDATE admin_account a LEFT JOIN auth_identity i ON i.domain='admin' AND i.user_id=a.id
+                SET a.password=?, i.password_hash=? WHERE a.id=? AND COALESCE(i.password_hash,a.password)=?`, hash, hash, a.UserID, a.PasswordHash)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return fmt.Errorf("账户凭据已变更")
+			}
+			return nil
+		}
+		result, err := tx.ExecCtx(ctx, `UPDATE auth_identity SET password_hash=? WHERE domain='user' AND user_id=? AND password_hash=?`, hash, a.UserID, a.PasswordHash)
+		if err != nil {
 			return err
 		}
-		table := "askxuan_user.user"
-		if domain == "admin" {
-			table = "askxuan_auth.admin_account"
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return fmt.Errorf("账户凭据已变更")
 		}
-		_, err := tx.ExecCtx(ctx, "UPDATE "+table+" SET password=? WHERE id=?", hash, a.UserID)
+		_, err = tx.ExecCtx(ctx, "UPDATE askxuan_user.user SET password=? WHERE id=?", hash, a.UserID)
 		return err
 	})
 	if e != nil {
-		return fmt.Errorf("密码重置失败，请重新获取验证码")
+		return fmt.Errorf("密码更新失败，请重新登录后重试")
 	}
 	// Catch concurrent login while the database update was in flight.
-	if _, e = s.Challenges.Redis.IncrCtx(ctx, EpochKey(domain, a.UserID)); e != nil {
+	if _, e := s.Challenges.Redis.IncrCtx(ctx, EpochKey(a.Domain, a.UserID)); e != nil {
 		return fmt.Errorf("密码已更新，会话撤销尚未完成，请联系管理员")
 	}
 	return nil

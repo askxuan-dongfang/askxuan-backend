@@ -7,7 +7,12 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: local-identity-fixture-only
     ports: ['127.0.0.1:53306:3306']
-    volumes: ['./schema.sql:/docker-entrypoint-initdb.d/identity.sql:ro']
+    volumes:
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-identity.sql:ro
+      - ../../db/20261221_account_username.sql:/docker-entrypoint-initdb.d/02-username.sql:ro
+      - ./onboarding-schema.sql:/docker-entrypoint-initdb.d/03-master.sql:ro
+      - ./affiliation-schema.sql:/docker-entrypoint-initdb.d/04-affiliation.sql:ro
+      - ../../db/20261022_temple_lifecycle.sql:/docker-entrypoint-initdb.d/05-temple-lifecycle.sql:ro
   mail:
     image: axllent/mailpit:v1.27
     ports: ['127.0.0.1:51025:1025','127.0.0.1:58025:8025']
