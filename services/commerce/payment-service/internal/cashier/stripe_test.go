@@ -42,7 +42,7 @@ func (f *simulatedStripe) RoundTrip(req *http.Request) (*http.Response, error) {
 	case strings.HasPrefix(path, "/v1/checkout/sessions"):
 		if path == "/v1/checkout/sessions" {
 			f.ref = req.Form.Get("client_reference_id")
-			if f.garden && (req.Form.Get("adaptive_pricing[enabled]") != "true" || !strings.Contains(req.Form.Get("line_items[0][price_data][product_data][name]"), "万象")) {
+			if f.garden && (req.Form.Get("adaptive_pricing[enabled]") != "true" || req.Form.Get("line_items[0][price_data][product_data][name]") != "问玄·十方 · 数字内容与平台支持") {
 				f.t.Fatal("wrong garden checkout")
 			}
 			if f.ref == "" || req.Form.Get("payment_method_types[0]") != "card" || req.Form.Get("payment_method_types[1]") != "" || req.Form.Get("line_items[0][price_data][unit_amount]") != amount || req.Form.Get("line_items[0][price_data][currency]") != "cny" || req.Header.Get("Idempotency-Key") != "checkout:"+f.ref || !strings.HasPrefix(req.Form.Get("success_url"), "https://shop.example/c/payments/return?payment=") {

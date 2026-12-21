@@ -20,6 +20,9 @@ func TestGardenSimulationOnly(t *testing.T) {
 		if items[item.SKU] || item.Cents <= 0 || item.Days < 0 {
 			t.Fatal(item)
 		}
+		if item.Category == "support" && !strings.HasPrefix(item.Title, "支持问玄·十方 · ") {
+			t.Fatal("unexpected support label", item.Title)
+		}
 		items[item.SKU] = true
 		sum += item.Cents
 	}
@@ -105,6 +108,25 @@ func checkGardenPayments(t *testing.T, db sqlx.SqlConn) {
 				}
 			}
 		})
+	}
+	// An earlier purchase must display the new brand while keeping its stored receipt intact.
+	if _, err = db.ExecCtx(ctx, "UPDATE garden_order SET title='原始收据' WHERE user_id='garden-owner' AND sku='support_3'"); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := s.Garden(ctx, "garden-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var displayed string
+	for _, order := range catalog["orders"].([]GardenOrder) {
+		if order.SKU == "support_3" {
+			displayed = order.Title
+		}
+	}
+	var stored string
+	err = db.QueryRowCtx(ctx, &stored, "SELECT title FROM garden_order WHERE user_id='garden-owner' AND sku='support_3'")
+	if err != nil || displayed != "支持问玄·十方 · 三元" || stored != "原始收据" {
+		t.Fatal(err, displayed, stored)
 	}
 	var count int
 	err = db.QueryRowCtx(ctx, &count, "SELECT COUNT(*) FROM garden_order WHERE user_id='garden-owner' AND status='refunded' AND equipped=0")

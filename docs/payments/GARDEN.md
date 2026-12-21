@@ -1,10 +1,10 @@
-# 问玄万象的托管、账号和心意
+# 问玄·十方的托管、账号和心意
 
 园区由问玄信众 H5 托管。访客入场只允许游览、合掌和礼拜等浏览互动。心意、账号资料、语音及管理功能仍由相应服务复核身份。家庭体验使用平台模拟收款。园区的数据不写入寺院目录、预约或寺院结算。
 
 ## 数据迁移
 
-在已有万象站点先应用 [供奉陈列与敬香](../../scripts/db/20261218_garden_exhibit.sql) 及 [可选 Google 账号关联](../../scripts/db/20261218_google_customer.sql)。它们只新建表。原有订单缺少新的展示记录时按模拟、私密处理。新站需先有 [万象订单](../../scripts/db/20261217_garden_simulation.sql)、[问玄账号](../../scripts/db/20260915_email_identity.sql) 和基础收银台数据结构。
+在已有的问玄·十方站点先应用 [供奉陈列与敬香](../../scripts/db/20261218_garden_exhibit.sql) 及 [可选 Google 账号关联](../../scripts/db/20261218_google_customer.sql)。它们只新建表。原有订单缺少新的展示记录时按模拟、私密处理。新站需先有 [问玄·十方订单](../../scripts/db/20261217_garden_simulation.sql)、[问玄账号](../../scripts/db/20260915_email_identity.sql) 和基础收银台数据结构。
 
 供奉到期、撤回或退款后，用当前订单状态决定可见性。改变展示范围会换新分享编号。旧数据不会因升级被主动展示。应用回退应保留新表、现有账本和之后产生的记录，不重新初始化数据库。
 
@@ -31,8 +31,8 @@
 
 ## 收款模式
 
-家庭站保持 `Provider: mock`、`Stripe.Enabled: false`、`Stripe.Live: false`。万象金额以人民币分记账，不让客户端决定单价、收款人或渠道。请勿向源码、客户端或验收记录写入密钥。
+家庭站保持 `Provider: mock`、`Stripe.Enabled: false`、`Stripe.Live: false`。问玄·十方金额以人民币分记账，不让客户端决定单价、收款人或渠道。请勿向源码、客户端或验收记录写入密钥。
 
-可选 Stripe 链路默认没有开放项目。即使平台已启用银行卡，万象也仅展示 `Stripe.GardenSKUs` 明确列出的项目。模拟、测试、实收的订单分开，测试回执仅进演示账。真实退款走已有平台审批与原路退款流程。启用卡支付前需要现有的 [Checkout 结构](../../scripts/db/20261216_stripe_checkout.sql) 和[财务核验列权限](../../scripts/db/20261218_garden_finance_read.sql)。家庭模拟站无需额外读取卡支付数据。
+可选 Stripe 链路默认没有开放项目。即使平台已启用银行卡，问玄·十方也仅展示 `Stripe.GardenSKUs` 明确列出的项目。模拟、测试、实收的订单分开，测试回执仅进演示账。真实退款走已有平台审批与原路退款流程。启用卡支付前需要现有的 [Checkout 结构](../../scripts/db/20261216_stripe_checkout.sql) 和[财务核验列权限](../../scripts/db/20261218_garden_finance_read.sql)。家庭模拟站无需额外读取卡支付数据。
 
 由商户先确认经营范围和项目准入、收款地区、结算币种、价格及退款安排，尤其核对低价项目是否达到[最低收款金额](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts)。如启用 `Stripe.GardenAdaptivePricing`，符合条件的 Checkout 才会按当地币种展示，仍以集成币种复核支付结果。[Stripe 自适应定价](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing)和[履约说明](https://docs.stripe.com/checkout/fulfillment)可供联调参考。
