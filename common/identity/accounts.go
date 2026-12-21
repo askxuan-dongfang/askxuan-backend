@@ -224,7 +224,11 @@ func (s *Accounts) ChangePassword(ctx context.Context, domain string, id int64, 
 		return e
 	}
 	a := &Account{Domain: domain, UserID: id}
-	if err := s.DB.QueryRowCtx(ctx, &a.PasswordHash, "SELECT password_hash FROM auth_identity WHERE domain=? AND user_id=?", domain, id); err != nil {
+	err := s.DB.QueryRowCtx(ctx, &a.PasswordHash, "SELECT password_hash FROM auth_identity WHERE domain=? AND user_id=?", domain, id)
+	if domain == "admin" && errors.Is(err, sqlx.ErrNotFound) {
+		err = s.DB.QueryRowCtx(ctx, &a.PasswordHash, "SELECT password FROM admin_account WHERE id=?", id)
+	}
+	if err != nil {
 		return fmt.Errorf("暂时无法读取登录账号")
 	}
 	if !CheckPassword(a.PasswordHash, current) {
@@ -246,18 +250,26 @@ func (s *Accounts) replacePassword(ctx context.Context, a *Account, hash string)
 		return fmt.Errorf("会话服务暂不可用")
 	}
 	e := s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		result, err := tx.ExecCtx(ctx, `UPDATE auth_identity SET password_hash=? WHERE domain=? AND user_id=? AND password_hash=?`, hash, a.Domain, a.UserID, a.PasswordHash)
+		if a.Domain == "admin" {
+			// AdminLogin uses the verified identity first, then the original account if there is no link.
+			result, err := tx.ExecCtx(ctx, `UPDATE admin_account a LEFT JOIN auth_identity i ON i.domain='admin' AND i.user_id=a.id
+                SET a.password=?, i.password_hash=? WHERE a.id=? AND COALESCE(i.password_hash,a.password)=?`, hash, hash, a.UserID, a.PasswordHash)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return fmt.Errorf("账户凭据已变更")
+			}
+			return nil
+		}
+		result, err := tx.ExecCtx(ctx, `UPDATE auth_identity SET password_hash=? WHERE domain='user' AND user_id=? AND password_hash=?`, hash, a.UserID, a.PasswordHash)
 		if err != nil {
 			return err
 		}
 		if n, err := result.RowsAffected(); err != nil || n != 1 {
 			return fmt.Errorf("账户凭据已变更")
 		}
-		table := "askxuan_user.user"
-		if a.Domain == "admin" {
-			table = "askxuan_auth.admin_account"
-		}
-		_, err = tx.ExecCtx(ctx, "UPDATE "+table+" SET password=? WHERE id=?", hash, a.UserID)
+		_, err = tx.ExecCtx(ctx, "UPDATE askxuan_user.user SET password=? WHERE id=?", hash, a.UserID)
 		return err
 	})
 	if e != nil {

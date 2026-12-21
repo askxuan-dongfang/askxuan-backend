@@ -294,3 +294,62 @@ func TestMasterAccountSettingsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacyMasterSettingsIntegration(t *testing.T) {
+	dsn, host := os.Getenv("IDENTITY_TEST_MYSQL"), os.Getenv("IDENTITY_TEST_REDIS")
+	if dsn == "" || host == "" {
+		t.Skip("requires disposable onboarding schema")
+	}
+	db := sqlx.NewMysql(dsn)
+	ctx := context.Background()
+	r := redis.MustNewRedis(redis.RedisConf{Host: host, Type: "node"})
+	s := Accounts{DB: db, Challenges: &Challenges{Redis: r, Secret: RandomID()}}
+	name := "old_" + RandomID()[:10]
+	pwd := "Old-fixture-" + RandomID()
+	hash, err := HashPassword(pwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.ExecCtx(ctx, "INSERT INTO admin_account(account,password,name) VALUES(?,?,'静心')", name, hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := row.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.ExecCtx(ctx, "DELETE FROM admin_account WHERE id=?", id)
+	before, err := s.Settings(ctx, "admin", id, 30)
+	if err != nil || before.Username != name || before.EmailVerified {
+		t.Fatal("legacy master settings", err)
+	}
+	sid, err := s.IssueSession(ctx, "admin", id, hash, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := "new" + RandomID()[:10]
+	out, err := s.ChangeUsername(ctx, "admin", id, changed, 30)
+	if err != nil || out.Username != changed || out.NextChange == "" || out.EmailVerified {
+		t.Fatal("legacy rename", err)
+	}
+	if _, err = s.ChangeUsername(ctx, "admin", id, changed+"x", 30); err == nil {
+		t.Fatal("legacy cooldown not enforced")
+	}
+	if err = s.ChangePassword(ctx, "admin", id, "wrong", pwd+"next"); err == nil {
+		t.Fatal("accepted incorrect password")
+	}
+	if err = s.ChangePassword(ctx, "admin", id, pwd, pwd+"next"); err != nil {
+		t.Fatal(err)
+	}
+	if CheckSession(ctx, r, sid, "admin", id) == nil {
+		t.Fatal("retained old master session")
+	}
+	var updated string
+	if err = db.QueryRowCtx(ctx, &updated, "SELECT password FROM admin_account WHERE id=? AND account=? AND name='静心'", id, changed); err != nil || !CheckPassword(updated, pwd+"next") {
+		t.Fatal("legacy credential", err)
+	}
+	var n int
+	if err = db.QueryRowCtx(ctx, &n, "SELECT COUNT(*) FROM auth_identity WHERE domain='admin' AND user_id=?", id); err != nil || n != 0 {
+		t.Fatal("unexpected identity created")
+	}
+}

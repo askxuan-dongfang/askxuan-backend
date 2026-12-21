@@ -66,7 +66,7 @@ if __name__ == '__main__':
     assert 'userId' not in profile and profile['nickname']==result['userInfo']['nickname']
     assert ok(request(profile_url,{'nickname':'山中听泉'},access,'PUT')[1])['nickname']=='山中听泉'
     account=ok(request(account_url,token=access)[1])
-    assert account == {'username':name,'usernameChangeDays':30}
+    assert account == {'username':name,'usernameChangeDays':30,'emailVerified':True}
     assert request(account_url+'/username',{'username':'bad_name'},access)[1]['code']!=0
     updated=ok(request(account_url+'/username',{'username':name+'ok'},access)[1])
     assert updated['username']==name+'ok' and updated['nextUsernameChangeAt']

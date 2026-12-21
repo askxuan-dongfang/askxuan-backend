@@ -39,9 +39,10 @@ func (s *Accounts) TakeNicknamePrompt(ctx context.Context, id int64) bool {
 }
 
 type AccountSettings struct {
-	Username   string `db:"username" json:"username"`
-	NextChange string `db:"next_change" json:"nextUsernameChangeAt,omitempty"`
-	ChangeDays int    `db:"change_days" json:"usernameChangeDays"`
+	EmailVerified bool   `db:"email_verified" json:"emailVerified"`
+	Username      string `db:"username" json:"username"`
+	NextChange    string `db:"next_change" json:"nextUsernameChangeAt,omitempty"`
+	ChangeDays    int    `db:"change_days" json:"usernameChangeDays"`
 }
 
 func (s *Accounts) Settings(ctx context.Context, domain string, id int64, days int) (AccountSettings, error) {
@@ -50,10 +51,16 @@ func (s *Accounts) Settings(ctx context.Context, domain string, id int64, days i
 
 func readSettings(ctx context.Context, db sqlx.Session, domain string, id int64, days int) (AccountSettings, error) {
 	var out AccountSettings
-	err := db.QueryRowCtx(ctx, &out, `SELECT username, ? AS change_days,
+	// Master accounts also support the original admin_account login without an email identity.
+	source := `SELECT username, username_changed_at, verified_at FROM auth_identity WHERE domain='user' AND user_id=?`
+	if domain == "admin" {
+		source = `SELECT COALESCE(i.username,a.account) AS username, a.username_changed_at, i.verified_at
+            FROM admin_account a LEFT JOIN auth_identity i ON i.domain='admin' AND i.user_id=a.id WHERE a.id=?`
+	}
+	err := db.QueryRowCtx(ctx, &out, `SELECT username, verified_at IS NOT NULL AS email_verified, ? AS change_days,
         IF(username_changed_at > UTC_TIMESTAMP() - INTERVAL ? DAY,
             DATE_FORMAT(username_changed_at + INTERVAL ? DAY, '%Y-%m-%dT%H:%i:%sZ'), '') AS next_change
-        FROM auth_identity WHERE domain=? AND user_id=?`, days, days, days, domain, id)
+        FROM (`+source+`) login`, days, days, days, id)
 	if err != nil {
 		return out, fmt.Errorf("暂时无法读取登录账号")
 	}
@@ -66,11 +73,27 @@ func (s *Accounts) ChangeUsername(ctx context.Context, domain string, id int64, 
 		return AccountSettings{}, err
 	}
 	var out AccountSettings
+	taken := errors.New("该用户名已被使用")
 	unavailable := errors.New("请使用不同的用户名，并确认已到可修改时间")
 	err = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		result, err := tx.ExecCtx(ctx, `UPDATE auth_identity SET username=?,username_changed_at=UTC_TIMESTAMP()
-            WHERE domain=? AND user_id=? AND username<>?
-            AND (username_changed_at IS NULL OR username_changed_at <= UTC_TIMESTAMP() - INTERVAL ? DAY)`, username, domain, id, username, days)
+		query := `UPDATE auth_identity SET username=?,username_changed_at=UTC_TIMESTAMP()
+            WHERE domain='user' AND user_id=? AND username<>?
+            AND (username_changed_at IS NULL OR username_changed_at <= UTC_TIMESTAMP() - INTERVAL ? DAY)`
+		if domain == "admin" {
+			// Keep the same cooldown when a legacy master later verifies an email.
+			query = `UPDATE admin_account a LEFT JOIN auth_identity i ON i.domain='admin' AND i.user_id=a.id
+                SET a.account=?,a.username_changed_at=UTC_TIMESTAMP()
+                WHERE a.id=? AND COALESCE(i.username,a.account)<>?
+                AND (a.username_changed_at IS NULL OR a.username_changed_at <= UTC_TIMESTAMP() - INTERVAL ? DAY)`
+			var used int
+			if err := tx.QueryRowCtx(ctx, &used, "SELECT COUNT(*) FROM auth_identity WHERE domain='admin' AND username=? AND user_id<>?", username, id); err != nil {
+				return err
+			}
+			if used != 0 {
+				return taken
+			}
+		}
+		result, err := tx.ExecCtx(ctx, query, username, id, username, days)
 		if err != nil {
 			return err
 		}
@@ -82,8 +105,8 @@ func (s *Accounts) ChangeUsername(ctx context.Context, domain string, id int64, 
 			return unavailable
 		}
 		if domain == "admin" {
-			// The master login also accepts admin_account.account. Retire the old name in the same transaction.
-			if _, err = tx.ExecCtx(ctx, "UPDATE admin_account SET account=? WHERE id=?", username, id); err != nil {
+			// A master without a linked email keeps using admin_account alone.
+			if _, err = tx.ExecCtx(ctx, "UPDATE auth_identity SET username=? WHERE domain='admin' AND user_id=?", username, id); err != nil {
 				return err
 			}
 			if _, err = tx.ExecCtx(ctx, "UPDATE master_invitation SET username=? WHERE account_id=?", username, id); err != nil {
@@ -98,8 +121,8 @@ func (s *Accounts) ChangeUsername(ctx context.Context, domain string, id int64, 
 	}
 	if err != nil {
 		var duplicate *mysql.MySQLError
-		if errors.As(err, &duplicate) && duplicate.Number == 1062 {
-			return AccountSettings{}, fmt.Errorf("该用户名已被使用")
+		if errors.Is(err, taken) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+			return AccountSettings{}, taken
 		}
 		return AccountSettings{}, fmt.Errorf("修改用户名失败，请稍后重试")
 	}

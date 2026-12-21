@@ -24,7 +24,7 @@
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| GET `/auth/account` | 返回 `username`、`usernameChangeDays` 及尚在等待期时的 `nextUsernameChangeAt`（UTC） |
+| GET `/auth/account` | 返回 `username`、`emailVerified`、`usernameChangeDays` 及尚在等待期时的 `nextUsernameChangeAt`（UTC） |
 | POST `/auth/account/username` | 传入 `username`。首次可修改，之后从上一次成功修改开始计算，返回最新账号信息 |
 | POST `/auth/password/change` | 传入 `currentPassword` 和 `newPassword`，成功后所有设备重新登录。忘记密码继续走邮箱验证和重置接口 |
 
@@ -78,7 +78,7 @@ HTTP 脚本固定使用本地测试栈，向专用 Redis 写入 CAPTCHA 测试�
 
 ## 现有账号迁移与上线顺序
 
-1. 备份数据库和当前各端构建，首次安装按顺序应用邮箱认证和入驻迁移。已有环境先执行 [用户名与昵称迁移](../../db/20261221_account_username.sql)，再部署认证及用户服务，最后更新客户端。迁移依赖 `scripts/db/20260915_email_identity.sql`，重复执行保留改名时间和首登状态。法师改名还需要更新 `admin_account` 与 `master_invitation`。保留原用户 ID、资料、订单、管理员角色及寺院／师傅绑定。多个无手机邮箱用户使用 NULL mobile，旧手机值保留。认证服务数据库账号需具备 `askxuan_user.user` 与 `user_profile` 的 SELECT/INSERT/UPDATE，以及 `askxuan_auth.auth_identity` 的 SELECT/INSERT/UPDATE 权限；不要只保留原先的只读用户权限。
+1. 备份数据库和当前各端构建，首次安装按顺序应用邮箱认证和入驻迁移。已有环境先执行 [用户名与昵称迁移](../../db/20261221_account_username.sql)，再部署认证及用户服务，最后更新客户端。迁移依赖 `scripts/db/20260915_email_identity.sql`，重复执行保留改名时间和首登状态。法师改名还需要更新 `admin_account` 与 `master_invitation`。没有邮箱身份的旧法师保留原登录表，仍可用当前密码改密，改名间隔记在 `admin_account.username_changed_at`。未验证邮箱无法用于找回，需走原有人工核验流程。保留原用户 ID、资料、订单、管理员角色及寺院／师傅绑定。多个无手机邮箱用户使用 NULL mobile，旧手机值保留。认证服务数据库账号需具备 `askxuan_user.user` 与 `user_profile` 的 SELECT/INSERT/UPDATE，以及 `askxuan_auth.auth_identity` 的 SELECT/INSERT/UPDATE 权限；不要只保留原先的只读用户权限。
 2. 配好 SMTP、TLS、发信身份及共用 Redis。网关缺失 Redis 配置或 Redis 不可用时不应放行会话。认证服务仅在内网向网关开放，运维入口不提供公网 HTTP 接口。
 3. 对现有账号先核实业务 ID 与本人身份，再使用运维工具发送绑定邮件。该工具只允许首次 INSERT，不能覆盖已验证身份；不会把未验证手机号或邮箱自动关联到老账户。domain=user 使用 user.id；domain=admin 使用 admin_account.id（包含师傅）。
 

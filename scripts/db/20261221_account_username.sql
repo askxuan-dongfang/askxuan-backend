@@ -13,3 +13,11 @@ SET @ddl=IF(EXISTS(SELECT 1 FROM information_schema.columns
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- Legacy master logins have an admin_account row but no verified email identity.
+SET @ddl=IF(EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema=DATABASE() AND table_name='admin_account' AND column_name='username_changed_at'),
+    'SELECT 1', 'ALTER TABLE admin_account ADD COLUMN username_changed_at DATETIME NULL COMMENT ''上次成功修改用户名的 UTC 时间''');
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
