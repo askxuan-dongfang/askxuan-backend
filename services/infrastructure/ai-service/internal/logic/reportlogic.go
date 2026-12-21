@@ -67,7 +67,7 @@ const reportCols = `document_json,generation_stage,id,report_no,user_id,skill_co
 // and paid snapshot rather than comparing discounted cash with the list price.
 const reportCashEntitlementSQL = `SELECT COUNT(*) FROM askxuan_payment.payment p
  WHERE p.order_type='ai_report' AND p.order_no=? AND p.user_id=? AND p.status='success'
- AND (p.channel IN ('balance','wechat','alipay') OR (p.channel='demo_balance' AND EXISTS (
+ AND (p.channel IN ('balance','wechat','alipay','stripe') OR (p.channel='mock' AND p.trade_no=CONCAT('SIM-',p.payment_no)) OR (p.channel='demo_balance' AND EXISTS (
  SELECT 1 FROM askxuan_payment.demo_wallet_ledger d WHERE d.user_id=p.user_id AND d.event_key=CONCAT('pay:',p.payment_no)
  AND d.reference_no=p.payment_no AND d.kind='payment' AND d.available_delta=-CAST(ROUND(p.amount*100) AS SIGNED)))) AND p.amount>0
  AND NOT EXISTS (SELECT 1 FROM askxuan_payment.refund r WHERE r.payment_id=p.id AND r.status IN ('pending','processing','success'))
