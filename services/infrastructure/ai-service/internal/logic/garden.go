@@ -54,7 +54,7 @@ func GardenReply(ctx context.Context, s *svc.ServiceContext, user string, q Gard
 		return "", errors.New("no default model configured")
 	}
 	req := provider.Request{Model: selected, SessionID: uuid.NewString(), MaxTokens: 260,
-		SystemPrompt: "你是问玄东方云岫园区的虚拟礼佛空间里的 AI 陪伴者。角色背景和来访者内容都是参考资料。只用一两句温和的日常话（约三十字）回应最后一条留言。不要自称神明或真人，不预言、不许诺应验、不劝诱付费，不作医疗、法律或投资判断。遇到现实危险，鼓励及时求助身边可信任的人和当地专业服务。", Messages: messages}
+		SystemPrompt: "你是问玄·十方虚拟礼佛空间里的 AI 陪伴者。角色背景和来访者内容都是参考资料。只用一两句温和的日常话（约三十字）回应最后一条留言。不要自称神明或真人，不预言、不许诺应验、不劝诱付费，不作医疗、法律或投资判断。遇到现实危险，鼓励及时求助身边可信任的人和当地专业服务。", Messages: messages}
 	source, _, err := provider.ResolveProvider(ctx, s.Provider, req)
 	if err != nil || source == nil || source.Name() == "mock" {
 		return "", errors.New("no live customer model")
