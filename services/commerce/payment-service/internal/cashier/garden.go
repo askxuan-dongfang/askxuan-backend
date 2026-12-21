@@ -25,10 +25,12 @@ type GardenProduct struct {
 	Days     int    `json:"days"`
 }
 
+const gardenBrand = "问玄·十方"
+
 var gardenProducts = []GardenProduct{
-	{"support_3", "支持万象 · 三元", "support", 300, 0},
-	{"support_10", "支持万象 · 十元", "support", 1000, 0},
-	{"support_30", "支持万象 · 三十元", "support", 3000, 0},
+	{"support_3", "支持" + gardenBrand + " · 三元", "support", 300, 0},
+	{"support_10", "支持" + gardenBrand + " · 十元", "support", 1000, 0},
+	{"support_30", "支持" + gardenBrand + " · 三十元", "support", 3000, 0},
 	{"fruit", "鲜果", "offering", 199, 7},
 	{"flowers", "鲜花", "offering", 199, 7},
 	{"tea", "清茶", "offering", 99, 7},
@@ -108,6 +110,15 @@ func (s *Store) Garden(ctx context.Context, user string) (map[string]any, error)
 		return nil, err
 	}
 	for i := range rows {
+		// Show the current name for platform support without rewriting the original order.
+		if rows[i].Category == "support" {
+			for _, item := range gardenProducts {
+				if item.SKU == rows[i].SKU && item.Cents == rows[i].Cents {
+					rows[i].Title = item.Title
+					break
+				}
+			}
+		}
 		if err = json.Unmarshal([]byte(rows[i].DetailsJSON), &rows[i].Details); err != nil {
 			return nil, err
 		}
@@ -210,7 +221,7 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 	}
 	err = s.DB.QueryRowCtx(ctx, &existing, `SELECT o.order_no,sku,o.site,hall,details,COALESCE(e.mode,'mock') mode FROM garden_order o LEFT JOIN garden_exhibit e ON e.order_no=o.order_no WHERE user_id=? AND request_id=?`, user, r.RequestID)
 	if errors.Is(err, sqlx.ErrNotFound) {
-		return "", common.NewBizError(40902, "已有此物品或待付订单，请查看万象记录")
+		return "", common.NewBizError(40902, "已有此物品或待付订单，请查看"+gardenBrand+"的供奉记录")
 	}
 	if err != nil {
 		return "", err
@@ -246,7 +257,7 @@ func (s *Store) ChangeGarden(ctx context.Context, user string, r GardenRequest) 
 		if p.UserId != user || p.Channel != "mock" || p.OrderType != "garden_order" {
 			return common.ErrForbidden
 		}
-		_, err = model.AtomicMockRefund(ctx, s.DB, p.Id, p.Amount, "万象模拟退款")
+		_, err = model.AtomicMockRefund(ctx, s.DB, p.Id, p.Amount, gardenBrand+"模拟退款")
 		return err
 	case "cancel", "failed":
 		if !s.Mock && r.Action == "failed" {

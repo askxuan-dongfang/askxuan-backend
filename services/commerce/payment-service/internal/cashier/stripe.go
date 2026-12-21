@@ -198,7 +198,7 @@ func (c *Stripe) create(ctx context.Context, p cardPayment) (*stripe.CheckoutSes
 	if p.Kind == "diy_order" {
 		label = "问玄定制手串"
 	} else if p.Kind == "garden_order" {
-		label = "问玄万象 · 数字内容与平台支持"
+		label = gardenBrand + " · 数字内容与平台支持"
 	}
 	params := &stripe.CheckoutSessionCreateParams{
 		Mode: stripe.String("payment"), ClientReferenceID: stripe.String(p.No), PaymentMethodTypes: []*string{stripe.String("card")},
