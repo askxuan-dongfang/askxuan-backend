@@ -18,6 +18,7 @@ const (
 	LedgerEventConsultationSettlement = "consultation_settlement"
 	LedgerEventRefund                 = "refund"
 	LedgerAccountPlatformCash         = "platform_cash"
+	LedgerAccountGardenIncome         = "garden_income"
 	LedgerAccountCustomerFunds        = "customer_funds_held"
 	LedgerAccountCommission           = "platform_commission"
 	LedgerAccountMasterPayable        = "master_payable"
@@ -124,6 +125,40 @@ func CalculateBookingSplit(serviceFee, meritMoney, totalFee, rate float64) (Book
 	return split, nil
 }
 
+func receiptLedger(ctx context.Context, receipt PaymentReceipt, refund bool) (context.Context, error) {
+	if receipt.SourceType != "garden_order" {
+		return paymentLedgerContext(ctx, receipt.SourceType, receipt.SourceNo)
+	}
+	var p struct {
+		ID      int64  `db:"id"`
+		Channel string `db:"channel"`
+		Status  string `db:"status"`
+	}
+	err := db.QueryRowCtx(ctx, &p, `SELECT id,channel,status FROM askxuan_payment.payment
+   WHERE payment_no=? AND order_type='garden_order' AND order_no=? AND amount=?`,
+		receipt.PaymentNo, receipt.SourceNo, money(receipt.Amount))
+	if err != nil {
+		return ctx, err
+	}
+	if (refund && p.Status != "refunded") || (p.Status != "success" && p.Status != "refunding" && p.Status != "refunded") {
+		return ctx, fmt.Errorf("园区付款状态尚未确认")
+	}
+	if p.Channel == "mock" {
+		return DemoLedgerContext(ctx), nil
+	}
+	if p.Channel != "stripe" {
+		return ctx, fmt.Errorf("园区付款渠道不匹配")
+	}
+	var live bool
+	if err := db.QueryRowCtx(ctx, &live, `SELECT live_mode FROM askxuan_payment.stripe_checkout WHERE payment_id=?`, p.ID); err != nil {
+		return ctx, err
+	}
+	if !live {
+		return DemoLedgerContext(ctx), nil
+	}
+	return ctx, nil
+}
+
 func RecordPlatformReceipt(ctx context.Context, receipt PaymentReceipt) error {
 	if receipt.SourceType == "shop_order" && common.IsExperienceOrder(receipt.SourceNo) {
 		return nil
@@ -131,11 +166,15 @@ func RecordPlatformReceipt(ctx context.Context, receipt PaymentReceipt) error {
 	if receipt.PaymentNo == "" || receipt.SourceType == "" || receipt.SourceNo == "" || receipt.Amount <= 0 {
 		return fmt.Errorf("平台收款事件字段不完整")
 	}
-	scoped, scopeErr := paymentLedgerContext(ctx, receipt.SourceType, receipt.SourceNo)
+	scoped, scopeErr := receiptLedger(ctx, receipt, false)
 	if scopeErr != nil {
 		return scopeErr
 	}
 	ctx = scoped
+	counterparty := LedgerAccountCustomerFunds
+	if receipt.SourceType == "garden_order" {
+		counterparty = LedgerAccountGardenIncome
+	}
 	receipt.Amount = money(receipt.Amount)
 	return db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		transactionNo := deterministicNo("PAY", receipt.PaymentNo, 64)
@@ -162,7 +201,7 @@ func RecordPlatformReceipt(ctx context.Context, receipt PaymentReceipt) error {
 		if err := insertLedgerEntry(ctx, session, tx.ID, LedgerAccountPlatformCash, "", "debit", receipt.Amount); err != nil {
 			return err
 		}
-		if err := insertLedgerEntry(ctx, session, tx.ID, LedgerAccountCustomerFunds, "", "credit", receipt.Amount); err != nil {
+		if err := insertLedgerEntry(ctx, session, tx.ID, counterparty, "", "credit", receipt.Amount); err != nil {
 			return err
 		}
 		_, err = session.ExecCtx(ctx, financeQuery(ctx, `INSERT INTO finance_log(settlement_id,amount,type,description)
@@ -181,11 +220,15 @@ func RecordPlatformRefund(ctx context.Context, receipt PaymentReceipt) error {
 	if receipt.PaymentNo == "" || receipt.SourceType == "" || receipt.SourceNo == "" || receipt.Amount <= 0 {
 		return fmt.Errorf("平台退款事件字段不完整")
 	}
-	scoped, scopeErr := paymentLedgerContext(ctx, receipt.SourceType, receipt.SourceNo)
+	scoped, scopeErr := receiptLedger(ctx, receipt, true)
 	if scopeErr != nil {
 		return scopeErr
 	}
 	ctx = scoped
+	counterparty := LedgerAccountCustomerFunds
+	if receipt.SourceType == "garden_order" {
+		counterparty = LedgerAccountGardenIncome
+	}
 	receipt.Amount = money(receipt.Amount)
 	return db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		var original ledgerTransaction
@@ -210,7 +253,7 @@ func RecordPlatformRefund(ctx context.Context, receipt PaymentReceipt) error {
 		if err := session.QueryRowCtx(ctx, &refundTx, financeQuery(ctx, `SELECT id,payment_no,total_amount FROM finance_transaction WHERE source_type=? AND source_no=? AND event_type=? FOR UPDATE`), receipt.SourceType, receipt.SourceNo, LedgerEventRefund); err != nil {
 			return err
 		}
-		if err := insertLedgerEntry(ctx, session, refundTx.ID, LedgerAccountCustomerFunds, "", "debit", receipt.Amount); err != nil {
+		if err := insertLedgerEntry(ctx, session, refundTx.ID, counterparty, "", "debit", receipt.Amount); err != nil {
 			return err
 		}
 		if err := insertLedgerEntry(ctx, session, refundTx.ID, LedgerAccountPlatformCash, "", "credit", receipt.Amount); err != nil {
@@ -267,7 +310,7 @@ func AccrueBookingSettlement(ctx context.Context, booking BookingSettlement) (Bo
 	err = db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if isDemoLedger(ctx) {
 			var status string
-			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel='demo_balance' ORDER BY id DESC LIMIT 1 FOR SHARE`, "booking", booking.BookingID); err != nil {
+			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel IN ('mock','demo_balance') ORDER BY id DESC LIMIT 1 FOR SHARE`, "booking", booking.BookingID); err != nil {
 				return err
 			}
 			if status != "success" {
@@ -376,7 +419,7 @@ func AccrueConsultationSettlement(ctx context.Context, consultation Consultation
 	err = db.TransactCtx(ctx, func(ctx context.Context, session sqlx.Session) error {
 		if isDemoLedger(ctx) {
 			var status string
-			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel='demo_balance' ORDER BY id DESC LIMIT 1 FOR SHARE`, "consultation", consultation.ConsultationID); err != nil {
+			if err := session.QueryRowCtx(ctx, &status, `SELECT status FROM askxuan_payment.payment WHERE order_type=? AND order_no=? AND channel IN ('mock','demo_balance') ORDER BY id DESC LIMIT 1 FOR SHARE`, "consultation", consultation.ConsultationID); err != nil {
 				return err
 			}
 			if status != "success" {

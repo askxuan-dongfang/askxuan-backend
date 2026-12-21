@@ -24,23 +24,14 @@ func checkProviderPendingPayment(t *testing.T, db sqlx.SqlConn) {
 	exec(`UPDATE askxuan_booking.consultation_order SET temple_code='payment-parent' WHERE order_no IN ('C-gate','C-gate-valid')`)
 	exec(`INSERT INTO askxuan_booking.booking(booking_no,user_id,total_fee,status,payment_status,payment_expire_time,slot_reserved,slot_code,master_code,temple_code) VALUES('B-gate','provider-gate',9.9,'pending_payment','pending',DATE_ADD(NOW(),INTERVAL 15 MINUTE),1,'slot','payment-master','payment-parent')`)
 	exec(`INSERT INTO askxuan_diy.diy_order(order_no,user_id,total_fee,status,payment_status,bless_fee,pricing_snapshot) VALUES('D-gate','provider-gate',9.9,'pending_review','pending',1,'{"consecration":{"providerType":"temple","templeCode":"payment-parent","masterCode":""}}'),('D-legacy-unknown','provider-gate',9.9,'pending_review','pending',1,NULL)`)
-	if err := db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		return balance.Change(ctx, tx, "provider-gate", "provider-gate-fund", "fixture", "test", 10000, 0)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s := Store{DB: db, Enabled: true}
-	orders := []OrderRequest{{OrderType: "booking", OrderNo: "B-gate", ExpectedCents: 990, Channel: "balance"}, {OrderType: "consultation", OrderNo: "C-gate", ExpectedCents: 990, Channel: "balance"}, {OrderType: "diy_order", OrderNo: "D-gate", ExpectedCents: 990, Channel: "balance"}}
+	s := Store{DB: db, Mock: true}
+	orders := []OrderRequest{{OrderType: "booking", OrderNo: "B-gate", ExpectedCents: 990, Channel: "mock"}, {OrderType: "consultation", OrderNo: "C-gate", ExpectedCents: 990, Channel: "mock"}, {OrderType: "diy_order", OrderNo: "D-gate", ExpectedCents: 990, Channel: "mock"}}
 	reject := func() {
 		t.Helper()
 		for _, order := range orders {
 			if _, err := s.Pay(ctx, "provider-gate", order); !errors.Is(err, balance.ErrConflict) {
 				t.Fatalf("blocked provider charge accepted or wrong error %s: %v", order.OrderType, err)
 			}
-		}
-		a, err := balance.Read(ctx, db, "provider-gate")
-		if err != nil || a.Available != 10000 {
-			t.Fatalf("blocked provider changed wallet: %+v %v", a, err)
 		}
 		var count int64
 		if err := db.QueryRowCtx(ctx, &count, `SELECT COUNT(*) FROM payment WHERE user_id='provider-gate'`); err != nil || count != 0 {
@@ -63,21 +54,13 @@ func checkProviderPendingPayment(t *testing.T, db sqlx.SqlConn) {
 			t.Fatalf("display-only shelf blocked existing price: %s %+v %v", order.OrderType, paid, err)
 		}
 	}
-	before, err := balance.Read(ctx, db, "provider-gate")
-	if err != nil || before.Available != 7030 {
-		t.Fatalf("fixed snapshot pricing changed: %+v %v", before, err)
-	}
 	exec(`UPDATE askxuan_temple.temple SET platform_status='banned' WHERE code='payment-parent'`)
 	for _, order := range orders {
 		if _, err := s.Pay(ctx, "provider-gate", order); err != nil {
 			t.Fatal("already paid idempotent read blocked by later ban", err)
 		}
 	}
-	after, err := balance.Read(ctx, db, "provider-gate")
-	if err != nil || after.Available != before.Available {
-		t.Fatal("paid retry charged after ban", err)
-	}
-	if _, err := s.Pay(ctx, "provider-gate", OrderRequest{OrderType: "diy_order", OrderNo: "D-legacy-unknown", ExpectedCents: 990, Channel: "balance"}); !errors.Is(err, balance.ErrConflict) {
+	if _, err := s.Pay(ctx, "provider-gate", OrderRequest{OrderType: "diy_order", OrderNo: "D-legacy-unknown", ExpectedCents: 990, Channel: "mock"}); !errors.Is(err, balance.ErrConflict) {
 		t.Fatal("unknown legacy consecration provider charged", err)
 	}
 }

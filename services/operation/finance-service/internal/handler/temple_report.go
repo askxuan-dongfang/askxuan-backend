@@ -11,7 +11,7 @@ import (
 
 func registerTempleReport(server *rest.Server, s *svc.ServiceContext) {
 	auth := &middleware.AuthConfig{Secret: s.Config.AuthSecret}
-	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/wallet/temple/report", Handler: auth.AuthFunc(func(w http.ResponseWriter, r *http.Request) {
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/finance/records/temple/report", Handler: auth.AuthFunc(func(w http.ResponseWriter, r *http.Request) {
 		code, ok := walletOwner(r.Context(), "temple")
 		if !ok {
 			common.JsonError(w, common.ErrForbidden)
@@ -23,8 +23,8 @@ func registerTempleReport(server *rest.Server, s *svc.ServiceContext) {
 			common.JsonError(w, common.ErrParam)
 			return
 		}
-		if mode == "demo" {
-			if !s.Config.DemoWalletEnabled {
+		if mode == "demo" || (mode == "" && s.Config.SimulationEnabled) {
+			if !s.Config.SimulationEnabled {
 				common.JsonError(w, common.ErrForbidden)
 				return
 			}

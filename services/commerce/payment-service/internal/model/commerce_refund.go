@@ -6,7 +6,7 @@ import (
 	"github.com/askxuan/common"
 	"github.com/askxuan/common/mqoutbox"
 	"github.com/askxuan/payment-service/internal/balance"
-	"github.com/askxuan/payment-service/internal/growth"
+
 	"github.com/askxuan/payment-service/internal/points"
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -16,7 +16,7 @@ import (
 
 // AtomicMockRefund commits the refund, payment state and points reversal together.
 // One refund per payment is supported; identical retries return the original record.
-func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amount float64, reason string, growthStores ...*growth.Store) (*Refund, error) {
+func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amount float64, reason string) (*Refund, error) {
 	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount <= 0 || len([]rune(reason)) > 255 {
 		return nil, common.ErrParam
 	}
@@ -41,7 +41,7 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 		if err := tx.QueryRowCtx(ctx, &p, `SELECT status,amount,channel,user_id,payment_no,order_type,order_no FROM payment WHERE id=? FOR UPDATE`, paymentID); err != nil {
 			return err
 		}
-		if p.Channel != "mock" && p.Channel != "balance" && p.Channel != "demo_balance" {
+		if p.Channel != "mock" {
 			return balance.ErrUnavailable
 		}
 		if p.Status == PaymentStatusRefunded {
@@ -56,19 +56,16 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 		if p.Status != PaymentStatusSuccess {
 			return common.ErrStatusInvalid
 		}
-		if (p.Channel == "balance" || p.Channel == "demo_balance") && amount != p.Amount {
-			return common.NewBizError(40905, "余额订单当前仅支持整单退款")
-		}
-		if amount > p.Amount {
+		if amount > p.Amount || (p.OrderType == "garden_order" && amount != p.Amount) {
 			return common.ErrParam
 		}
-		if p.Channel == "demo_balance" && (p.OrderType == "booking" || p.OrderType == "consultation") {
+		if p.OrderType == "booking" || p.OrderType == "consultation" {
 			var settled int64
 			if err := tx.QueryRowCtx(ctx, &settled, `SELECT COUNT(*) FROM askxuan_finance.demo_settlement WHERE source_type=? AND source_no=?`, p.OrderType, p.OrderNo); err != nil {
 				return err
 			}
 			if settled > 0 {
-				return common.NewBizError(40907, "服务已经结算，不能直接退回测试余额")
+				return common.NewBizError(40907, "服务已模拟结算，请先核对结算记录")
 			}
 		}
 		result = Refund{PaymentId: paymentID, RefundNo: "RF" + strings.ReplaceAll(uuid.NewString(), "-", "")[:30], Amount: amount, Reason: reason, Status: RefundStatusSuccess}
@@ -80,18 +77,8 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 		if err != nil {
 			return err
 		}
-		if p.Channel == "balance" && len(growthStores) > 0 && growthStores[0] != nil {
-			if err := growthStores[0].ReverseTx(ctx, tx, paymentID); err != nil {
-				return err
-			}
-		}
-		if p.Channel == "balance" {
-			if err := balance.Change(ctx, tx, p.User, "refund:"+result.RefundNo, "order_refund", p.No, int64(math.Round(amount*100)), 0); err != nil {
-				return err
-			}
-		}
-		if p.Channel == "demo_balance" {
-			if err := balance.ChangeDemo(ctx, tx, p.User, "refund:"+result.RefundNo, "order_refund", p.No, int64(math.Round(amount*100)), 0); err != nil {
+		if p.OrderType == "garden_order" {
+			if err := RevokeGarden(ctx, tx, p.OrderNo, p.User); err != nil {
 				return err
 			}
 		}
@@ -102,8 +89,19 @@ func AtomicMockRefund(ctx context.Context, db sqlx.SqlConn, paymentID int64, amo
 		if err != nil {
 			return err
 		}
-		body, _ := json.Marshal(map[string]any{"paymentNo": p.No, "userId": p.User, "orderType": p.OrderType, "orderNo": p.OrderNo, "amount": p.Amount, "action": "refunded", "channel": p.Channel})
+		body, _ := json.Marshal(map[string]any{"paymentNo": p.No, "userId": p.User, "orderType": p.OrderType, "orderNo": p.OrderNo, "amount": result.Amount, "action": "refunded", "channel": p.Channel})
 		return mqoutbox.Enqueue(ctx, tx, "payment:"+p.No+":refunded", "payment", p.No, "payment.refunded", "payment.events", "", string(body))
 	})
 	return &result, err
+}
+
+func RevokeGarden(ctx context.Context, tx sqlx.Session, orderNo, user string) error {
+	result, err := tx.ExecCtx(ctx, `UPDATE garden_order SET status='refunded',equipped=0,valid_until=NOW() WHERE order_no=? AND user_id=? AND status='paid'`, orderNo, user)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return common.ErrStatusInvalid
+	}
+	return nil
 }

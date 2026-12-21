@@ -34,7 +34,17 @@ func (l *RefundLogic) Refund(req *types.RefundReq) (*types.RefundResp, error) {
 		return nil, common.ErrPaymentNotFound
 	}
 
-	created, err := model.AtomicMockRefund(l.ctx, l.svcCtx.DB, p.Id, req.Amount, req.Reason, l.svcCtx.Growth)
+	if p.Channel == model.PaymentChannelStripe {
+		refund, err := l.svcCtx.Cashier.QueueRefund(l.ctx, p.PaymentNo, req.Amount, req.Reason)
+		if err != nil {
+			return nil, err
+		}
+		return &types.RefundResp{Id: refund.Id, RefundNo: refund.RefundNo, Status: refund.Status}, nil
+	}
+	if p.Channel != "mock" {
+		return nil, common.ErrStatusInvalid
+	}
+	created, err := model.AtomicMockRefund(l.ctx, l.svcCtx.DB, p.Id, req.Amount, req.Reason)
 	if err != nil {
 		return nil, err
 	}

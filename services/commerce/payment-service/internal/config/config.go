@@ -1,7 +1,6 @@
 package config
 
 import (
-	"github.com/askxuan/payment-service/internal/paychannel"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/zrpc"
@@ -16,42 +15,32 @@ type RabbitMQConf struct {
 	VHost    string
 }
 
-// WechatPayConf 微信支付配置
-type WechatPayConf struct {
-	AppId     string
-	MchId     string
-	ApiKey    string
-	NotifyUrl string
-}
-
-// AlipayConf 支付宝配置
-type AlipayConf struct {
-	AppId      string
-	PrivateKey string
-	PublicKey  string
-	NotifyUrl  string
+// Credentials are mounted files. Only approved, self-operated items can use Checkout.
+type StripeConfig struct {
+	Enabled               bool     `json:",default=false"`
+	Live                  bool     `json:",default=false"`
+	APIKeyFile            string   `json:",optional"`
+	WebhookSecretFile     string   `json:",optional"`
+	ReturnOrigin          string   `json:",optional"`
+	ProductIDs            []int64  `json:",optional"`
+	GardenSKUs            []string `json:",optional"`
+	GardenAdaptivePricing bool     `json:",default=false"`
+	MaterialIDs           []int64  `json:",optional"`
 }
 
 // Config payment 服务配置
 type Config struct {
 	rest.RestConf
-	AppEnv        string `json:",default=development"`
-	Provider      string `json:",default=mock"`
-	GrowthEnabled bool   `json:",default=false"`
-	Wallet        struct {
-		DemoEnabled bool              `json:",default=false"`
-		Enabled     bool              `json:",default=false"`
-		Wechat      paychannel.Config `json:",optional"`
-		Alipay      paychannel.Config `json:",optional"`
-	} `json:",optional"`
-	PaymentRpc zrpc.RpcServerConf
-	OrderRpc   zrpc.RpcClientConf
-	DataSource string // MySQL 数据源
-	Redis      redis.RedisConf
-	RabbitMQ   RabbitMQConf
-	WechatPay  WechatPayConf
-	Alipay     AlipayConf
-	Auth       struct {
+	AppEnv        string       `json:",default=development"`
+	Provider      string       `json:",default=mock"`
+	GrowthEnabled bool         `json:",default=false"`
+	Stripe        StripeConfig `json:",optional"`
+	PaymentRpc    zrpc.RpcServerConf
+	OrderRpc      zrpc.RpcClientConf
+	DataSource    string // MySQL 数据源
+	Redis         redis.RedisConf
+	RabbitMQ      RabbitMQConf
+	Auth          struct {
 		AccessSecret string
 		AccessExpire int64
 	}

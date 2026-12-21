@@ -45,19 +45,18 @@ RabbitMQ:
   Password: admin
   VHost: "/"
 
-# 微信支付配置
-WechatPay:
-  AppId: ""
-  MchId: ""
-  ApiKey: ""
-  NotifyUrl: "https://api.askxuan.com/api/v1/payments/callback/wechat"
-
-# 支付宝配置
-Alipay:
-  AppId: ""
-  PrivateKey: ""
-  PublicKey: ""
-  NotifyUrl: "https://api.askxuan.com/api/v1/payments/callback/alipay"
+# Only mock or Stripe. Explicitly approve IDs before enabling card checkout.
+Stripe:
+  Enabled: false
+  Live: false
+  APIKeyFile: ""
+  WebhookSecretFile: ""
+  ReturnOrigin: ""
+  ProductIDs: []
+  MaterialIDs: []
+  # Approve each platform item and confirm settlement minimums before use.
+  GardenSKUs: []
+  GardenAdaptivePricing: false
 
 # JWT 鉴权配置（退款路由服务侧 JWT 校验，与网关层形成纵深防御）
 Auth:

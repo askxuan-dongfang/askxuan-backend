@@ -3,6 +3,7 @@ package mq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/askxuan/common"
@@ -10,6 +11,8 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
+
+var ErrRefundQueued = errors.New("refund accepted for asynchronous processing")
 
 // 退款请求相关常量
 const (
@@ -136,6 +139,13 @@ func NewRefundRequestHandler(deps RefundRequestDeps) func([]byte) error {
 		// 3. 调用退款逻辑
 		refundNo, err := deps.RefundFunc(ctx, payload.PaymentNo, payload.Amount, payload.Reason)
 
+		// Stripe completes asynchronously through the transactional payment outbox.
+		if errors.Is(err, ErrRefundQueued) {
+			if deps.Redis != nil {
+				_, _ = deps.Redis.Del(processingKey)
+			}
+			return nil
+		}
 		// 4. 退款失败处理
 		if err != nil {
 			// 清理 processing 标记，允许重试

@@ -73,20 +73,15 @@ func main() {
 func validatePaymentConfig(c config.Config) error {
 	env := strings.ToLower(strings.TrimSpace(c.AppEnv))
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
-	if (env == "prod" || env == "production") && provider == "mock" {
-		return fmt.Errorf("production payment provider is not implemented; mock is forbidden")
+	production := env == "prod" || env == "production"
+	if provider == "mock" && !production && !c.Stripe.Enabled && !c.Stripe.Live {
+		return nil
 	}
-	if c.Wallet.DemoEnabled && (provider != "mock" || c.Wallet.Enabled || c.Wallet.Wechat.Enabled || c.Wallet.Alipay.Enabled || (env != "development" && env != "demo" && env != "test")) {
-		return fmt.Errorf("demo wallet requires a demo environment, mock provider and disabled cash channels")
+	if provider != "stripe" && provider != "live" {
+		return fmt.Errorf("use stripe or non-production mock")
 	}
-	if provider != "mock" && provider != "live" {
-		return fmt.Errorf("unsupported payment provider %q; use mock for demos or live for cash", provider)
-	}
-	if provider == "mock" && (c.Wallet.Wechat.Enabled || c.Wallet.Alipay.Enabled) {
-		return fmt.Errorf("real merchant channels cannot be enabled in mock mode")
-	}
-	if c.Wallet.Alipay.Sandbox && (env == "prod" || env == "production") {
-		return fmt.Errorf("sandbox funds cannot enter production wallets")
+	if c.Stripe.Enabled && (c.Stripe.Live != production || (len(c.Stripe.ProductIDs) == 0 && len(c.Stripe.MaterialIDs) == 0)) {
+		return fmt.Errorf("Stripe requires approved items and a matching live/test environment")
 	}
 	return nil
 }
@@ -112,6 +107,9 @@ func startRefundRequestConsumer(ctx context.Context, c config.Config, svcCtx *sv
 		})
 		if err != nil {
 			return "", err
+		}
+		if resp.Status == "processing" {
+			return resp.RefundNo, mq.ErrRefundQueued
 		}
 		return resp.RefundNo, nil
 	}

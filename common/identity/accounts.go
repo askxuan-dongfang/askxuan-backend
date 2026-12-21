@@ -58,7 +58,11 @@ func (s *Accounts) SendCode(ctx context.Context, domain, email, purpose string) 
 	if domain != "user" && domain != "admin" {
 		return fmt.Errorf("账户类型无效")
 	}
-	if purpose != "register" && purpose != "reset" && purpose != "master_register" && purpose != "temple_register" && purpose != "activate" {
+	access := map[string]string{"login": "登录", "google_link": "绑定 Google 账号", "google_unlink": "解除 Google 关联"}[purpose]
+	if access != "" && domain != "user" {
+		return fmt.Errorf("验证用途无效")
+	}
+	if access == "" && purpose != "register" && purpose != "reset" && purpose != "master_register" && purpose != "temple_register" && purpose != "activate" {
 		return fmt.Errorf("验证用途无效")
 	}
 	if (purpose == "register" && domain != "user") || ((purpose == "master_register" || purpose == "temple_register" || purpose == "activate") && domain != "admin") {
@@ -78,10 +82,10 @@ func (s *Accounts) SendCode(ctx context.Context, domain, email, purpose string) 
 		return fmt.Errorf("账户服务暂不可用")
 	}
 	// Same response for unknown reset addresses and existing registration addresses.
-	if purpose == "reset" && lookup != nil || purpose == "register" && lookup == nil {
+	if (purpose == "reset" || access != "") && lookup != nil || purpose == "register" && lookup == nil {
 		return nil
 	}
-	if purpose == "reset" && a.Email != email {
+	if (purpose == "reset" || access != "") && a.Email != email {
 		return nil
 	}
 	if purpose == "master_register" || purpose == "temple_register" {
@@ -111,6 +115,9 @@ func (s *Accounts) SendCode(ctx context.Context, domain, email, purpose string) 
 		return fmt.Errorf("验证服务暂不可用")
 	}
 	label := "注册"
+	if access != "" {
+		label = access
+	}
 	if purpose == "activate" {
 		label = "账号激活"
 	}
@@ -163,6 +170,24 @@ func (s *Accounts) Register(ctx context.Context, email, username, password, code
 	}
 	return id, nil
 }
+
+// A previously registered and verified customer can use a one-time code.
+// A recovery or sign-up code cannot be used to sign in or change a linked identity.
+func (s *Accounts) ConfirmEmail(ctx context.Context, email, purpose, code string) (*Account, error) {
+	email, e := NormalizeEmail(email)
+	if e != nil || (purpose != "login" && purpose != "google_link" && purpose != "google_unlink") {
+		return nil, fmt.Errorf("请检查邮箱与验证码")
+	}
+	if err := s.Challenges.Consume(ctx, "email", "user:"+purpose+":"+email, code, 5); err != nil {
+		return nil, err
+	}
+	a, err := s.Find(ctx, "user", email)
+	if err != nil || a.Email != email {
+		return nil, fmt.Errorf("请检查邮箱与验证码")
+	}
+	return a, nil
+}
+
 func (s *Accounts) PasswordLogin(ctx context.Context, domain, account, password string) (*Account, error) {
 	key := domain + ":" + strings.ToLower(strings.TrimSpace(account))
 	if e := s.Challenges.Limit(ctx, "login", key, 10, 600); e != nil {

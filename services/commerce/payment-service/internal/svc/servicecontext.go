@@ -7,7 +7,6 @@ import (
 	"github.com/askxuan/payment-service/internal/growth"
 	"github.com/askxuan/payment-service/internal/model"
 	"github.com/askxuan/payment-service/internal/mq"
-	"github.com/askxuan/payment-service/internal/paychannel"
 	"github.com/askxuan/payment-service/internal/points"
 	"github.com/askxuan/payment-service/internal/rpcclient"
 
@@ -39,15 +38,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		c.RabbitMQ.Host, c.RabbitMQ.Port,
 		c.RabbitMQ.User, c.RabbitMQ.Password, c.RabbitMQ.VHost,
 	)
-	channels := map[string]paychannel.Gateway{}
-	for name, cfg := range map[string]paychannel.Config{"wechat": c.Wallet.Wechat, "alipay": c.Wallet.Alipay} {
-		gateway, err := paychannel.New(name, cfg)
-		if err != nil {
-			panic(err)
-		}
-		if gateway != nil {
-			channels[name] = gateway
-		}
+	cards, err := cashier.NewStripe(c.Stripe)
+	if err != nil {
+		panic(err)
 	}
 	var growthStore *growth.Store
 	if c.GrowthEnabled {
@@ -55,7 +48,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	return &ServiceContext{
 		Growth:          growthStore,
-		Cashier:         &cashier.Store{DB: db, Growth: growthStore, Enabled: c.Wallet.Enabled, DemoEnabled: c.Wallet.DemoEnabled, Mock: c.Provider == "mock", Channels: channels},
+		Cashier:         &cashier.Store{DB: db, Growth: growthStore, Mock: c.Provider == "mock", Stripe: cards},
 		Config:          c,
 		DB:              db,
 		Redis:           redis.MustNewRedis(c.Redis),

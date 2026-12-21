@@ -23,6 +23,9 @@ func TestMySQLProviderWalletAllocation(t *testing.T) {
 	ctx := context.Background()
 	for _, q := range []string{
 		`CREATE DATABASE IF NOT EXISTS askxuan_master`, `CREATE TABLE IF NOT EXISTS askxuan_master.master(id BIGINT PRIMARY KEY,code VARCHAR(32))`, `REPLACE INTO askxuan_master.master VALUES(901,'M901'),(902,'M902'),(999,'M999')`,
+		`CREATE DATABASE IF NOT EXISTS askxuan_payment`,
+		`CREATE TABLE IF NOT EXISTS askxuan_payment.payment(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_type VARCHAR(32),order_no VARCHAR(64),channel VARCHAR(16),status VARCHAR(24))`,
+		`CREATE TABLE IF NOT EXISTS askxuan_payment.refund(id BIGINT AUTO_INCREMENT PRIMARY KEY,payment_id BIGINT,status VARCHAR(24))`,
 		`DROP TABLE IF EXISTS settlement`, `DROP TABLE IF EXISTS withdrawal`,
 		`CREATE TABLE settlement(id BIGINT PRIMARY KEY,settlement_no VARCHAR(32),settle_type VARCHAR(32),target_id VARCHAR(32),total_amount DECIMAL(10,2),commission_amount DECIMAL(10,2),settle_amount DECIMAL(10,2),source_type VARCHAR(32),source_no VARCHAR(32),status VARCHAR(32),create_time DATETIME)`,
 		`CREATE TABLE withdrawal(id BIGINT PRIMARY KEY,withdrawal_no VARCHAR(32),applicant_type VARCHAR(32),applicant_id VARCHAR(32),amount DECIMAL(10,2),status VARCHAR(32),create_time DATETIME)`,
@@ -43,6 +46,8 @@ func TestMySQLProviderWalletAllocation(t *testing.T) {
 		`DROP USER IF EXISTS 'wallet_finance_test'@'%'`,
 		`CREATE USER 'wallet_finance_test'@'%' IDENTIFIED BY 'local-wallet-reader'`,
 		`GRANT SELECT ON wallet_test.* TO 'wallet_finance_test'@'%'`,
+		`GRANT SELECT (id,order_type,order_no,channel,status) ON askxuan_payment.payment TO 'wallet_finance_test'@'%'`,
+		`GRANT SELECT (id,payment_id,status) ON askxuan_payment.refund TO 'wallet_finance_test'@'%'`,
 		strings.ReplaceAll(string(grant), "'finance_user'", "'wallet_finance_test'"),
 	} {
 		if _, e := db.ExecCtx(ctx, q); e != nil {

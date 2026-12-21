@@ -85,10 +85,11 @@ type identityRequest struct {
 }
 
 func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
+	google := registerGoogle(server, sc)
 	server.AddRoutes([]rest.Route{
 		{Method: "GET", Path: "/api/v1/auth/options", Handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			common.Ok(w, map[string]any{"passwordEnabled": true, "emailEnabled": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "smsEnabled": false, "agreementVersion": identity.AgreementVersion})
+			common.Ok(w, map[string]any{"passwordEnabled": true, "googleEnabled": google, "emailLogin": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "emailEnabled": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "smsEnabled": false, "agreementVersion": identity.AgreementVersion})
 		}},
 		{Method: "GET", Path: "/api/v1/auth/captcha", Handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -108,7 +109,7 @@ func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
 			common.Ok(w, c)
 		}},
 	})
-	for _, action := range []string{"email/code", "email/register", "password/reset", "work/register", "work/activate"} {
+	for _, action := range []string{"email/code", "email/register", "email/login", "google/unlink", "password/reset", "work/register", "work/activate"} {
 		action := action
 		server.AddRoute(rest.Route{Method: "POST", Path: "/api/v1/auth/" + action, Handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -131,6 +132,29 @@ func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
 					return
 				}
 				common.Ok(w, map[string]any{"retryAfter": 60, "message": "若邮箱符合条件，验证码将发送到邮箱，请检查收件箱和垃圾邮件"})
+			case "email/login", "google/unlink":
+				if q.Domain != "user" || !sc.Accounts.Mailer.Ready() {
+					common.JsonError(w, common.ErrParam)
+					return
+				}
+				purpose := "login"
+				if action == "google/unlink" {
+					purpose = "google_unlink"
+				}
+				a, e := sc.Accounts.ConfirmEmail(r.Context(), q.Email, purpose, q.Code)
+				if e != nil {
+					identityError(w, e)
+					return
+				}
+				if action == "google/unlink" {
+					if _, err := sc.DB.ExecCtx(r.Context(), "DELETE FROM google_customer_identity WHERE user_id=?", a.UserID); err != nil {
+						common.JsonError(w, common.ErrSystem)
+						return
+					}
+					common.Ok(w, map[string]bool{"unlinked": true})
+					return
+				}
+				issueVisitor(w, r, sc, a)
 			case "email/register":
 				if q.Domain != "user" {
 					identityError(w, fmt.Errorf("工作账户不开放注册"))

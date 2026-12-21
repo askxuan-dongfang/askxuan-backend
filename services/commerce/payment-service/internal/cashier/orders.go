@@ -2,6 +2,7 @@ package cashier
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/askxuan/common"
@@ -9,7 +10,7 @@ import (
 	"github.com/askxuan/payment-service/internal/balance"
 	"github.com/askxuan/payment-service/internal/growth"
 	"github.com/askxuan/payment-service/internal/model"
-	"github.com/askxuan/payment-service/internal/points"
+
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"strings"
@@ -24,16 +25,28 @@ type OrderRequest struct {
 	OfferKind     string `json:"offerKind"`
 	CouponID      int64  `json:"couponId"`
 }
+type Store struct {
+	DB     sqlx.SqlConn
+	Growth *growth.Store
+	Mock   bool
+	Stripe *Stripe
+}
 type Quote struct {
-	Mode           string             `json:"mode"`
-	Pricing        *growth.PriceQuote `json:"pricing,omitempty"`
-	BalanceChannel string             `json:"balanceChannel"`
-	Payment        *model.Payment     `json:"payment,omitempty"`
-	Cents          int64              `json:"amountCents"`
-	Available      int64              `json:"availableCents"`
-	BalanceEnabled bool               `json:"balanceEnabled"`
-	MockEnabled    bool               `json:"mockEnabled"`
-	Experience     bool               `json:"experience"`
+	Pricing       *growth.PriceQuote `json:"pricing,omitempty"`
+	Payment       *model.Payment     `json:"payment,omitempty"`
+	Cents         int64              `json:"amountCents"`
+	StripeEnabled bool               `json:"stripeEnabled"`
+	MockEnabled   bool               `json:"mockEnabled"`
+	Experience    bool               `json:"experience"`
+	Pending       string             `json:"pendingPaymentNo,omitempty"`
+}
+type CheckoutResult struct {
+	GardenOrderNo string `json:"gardenOrderNo,omitempty"`
+	Id            int64  `json:"id"`
+	PaymentNo     string `json:"paymentNo"`
+	Status        string `json:"status"`
+	Channel       string `json:"channel"`
+	PayURL        string `json:"payUrl,omitempty"`
 }
 type querySession interface {
 	QueryRowCtx(context.Context, any, string, ...any) error
@@ -46,6 +59,8 @@ type order struct {
 
 func orderSQL(kind string) string {
 	switch kind {
+	case "garden_order":
+		return `SELECT user_id,amount_cents cents,(status='pending') payable FROM garden_order WHERE order_no=?`
 	case "shop_order":
 		return `SELECT user_id,CAST(ROUND(pay_amount*100) AS SIGNED) cents,(status='pending_payment' AND (payment_expire_time IS NULL OR payment_expire_time>NOW())) payable FROM askxuan_order.shop_order WHERE order_no=?`
 	case "diy_order":
@@ -93,12 +108,11 @@ func readOrder(ctx context.Context, q querySession, user string, r OrderRequest,
 	return o, nil
 }
 
-// aiReportPaid validates the frozen purchase instead of requoting a paid report.
-// Demo-wallet history is valid only when its debit ledger proves funds moved.
+// Preserve historical entitlements. New simulations must come from this cashier.
 func aiReportPaid(ctx context.Context, q querySession, p *model.Payment, gross int64) (bool, error) {
 	var n int64
 	err := q.QueryRowCtx(ctx, &n, `SELECT COUNT(*) FROM payment p WHERE p.id=? AND p.status='success' AND p.amount>0
- AND (p.channel IN ('balance','wechat','alipay') OR (p.channel='demo_balance' AND EXISTS (
+ AND (p.channel IN ('balance','wechat','alipay','stripe') OR (p.channel='mock' AND p.trade_no=CONCAT('SIM-',p.payment_no)) OR (p.channel='demo_balance' AND EXISTS (
  SELECT 1 FROM demo_wallet_ledger d WHERE d.user_id=p.user_id AND d.event_key=CONCAT('pay:',p.payment_no)
  AND d.reference_no=p.payment_no AND d.kind='payment' AND d.available_delta=-CAST(ROUND(p.amount*100) AS SIGNED))))
  AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id=p.id AND r.status IN ('pending','processing','success'))
@@ -112,6 +126,11 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 	if e != nil {
 		return Quote{}, e
 	}
+	if r.OrderType == "garden_order" && s.Mock {
+		if err := s.checkGardenMock(ctx, s.DB, r.OrderNo); err != nil {
+			return Quote{}, err
+		}
+	}
 	if r.OrderType == "ai_report" {
 		p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)
 		if err == nil {
@@ -122,7 +141,7 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 			if p.UserId != user || !valid {
 				return Quote{}, balance.ErrConflict
 			}
-			return Quote{Cents: int64(p.Amount*100 + 0.5), Payment: p, BalanceChannel: p.Channel}, nil
+			return Quote{Cents: int64(p.Amount*100 + 0.5), Payment: p}, nil
 		}
 		if !errors.Is(err, sqlx.ErrNotFound) {
 			return Quote{}, err
@@ -131,34 +150,58 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 	if o.Payable != 1 {
 		p, e := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)
 		if e == nil && p.UserId == user && p.Status == "success" {
-			return Quote{Cents: o.Cents, Payment: p}, nil
+			return Quote{Cents: int64(p.Amount*100 + 0.5), Payment: p}, nil
 		}
 		return Quote{}, balance.ErrConflict
 	}
-	a, e := balance.Read(ctx, s.DB, user)
-	if s.DemoEnabled {
-		a, e = balance.ReadDemo(ctx, s.DB, user)
-		return Quote{Mode: "demo", BalanceChannel: "demo_balance", Cents: o.Cents, Available: a.Available, BalanceEnabled: s.Mock, Experience: common.IsExperienceOrder(r.OrderNo)}, e
+	quote := Quote{Cents: o.Cents, MockEnabled: s.Mock, Experience: common.IsExperienceOrder(r.OrderNo)}
+	if s.Stripe != nil && !quote.Experience && !s.Mock {
+		quote.StripeEnabled, e = s.Stripe.eligible(ctx, s.DB, r)
+		if e != nil {
+			return Quote{}, e
+		}
+		if r.OrderType == "shop_order" || r.OrderType == "diy_order" || r.OrderType == "garden_order" {
+			p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)
+			if err == nil {
+				if p.UserId != user || p.Status != "pending" || p.Channel != "stripe" {
+					return Quote{}, balance.ErrConflict
+				}
+				quote.Pending = p.PaymentNo
+				quote.Cents = int64(p.Amount*100 + 0.5)
+			} else if !errors.Is(err, sqlx.ErrNotFound) {
+				return Quote{}, err
+			}
+		}
 	}
-	experience := common.IsExperienceOrder(r.OrderNo)
-	return Quote{Mode: "cash", BalanceChannel: "balance", Cents: o.Cents, Available: a.Available, BalanceEnabled: s.Enabled && !experience, MockEnabled: s.Mock && r.OrderType != "ai_report", Experience: experience}, e
+	return quote, nil
 }
+func (s *Store) Checkout(ctx context.Context, user string, r OrderRequest) (CheckoutResult, error) {
+	if r.Channel == "stripe" {
+		return s.startStripe(ctx, user, r)
+	}
+	p, err := s.Pay(ctx, user, r)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	return CheckoutResult{Id: p.Id, PaymentNo: p.PaymentNo, Channel: p.Channel, Status: p.Status}, nil
+}
+
+// Pay is the synchronous simulation path. Only a verified Stripe result settles a card order.
 func (s *Store) Pay(ctx context.Context, user string, r OrderRequest) (*model.Payment, error) {
-	if r.OrderType == "ai_report" && r.Channel != "balance" && r.Channel != "demo_balance" {
+	if !s.Mock || r.Channel != "mock" || r.QuoteID != "" {
 		return nil, balance.ErrUnavailable
-	}
-	if r.OrderType != "ai_report" && (r.Channel != "balance" || !s.Enabled || s.DemoEnabled) && (r.Channel != "mock" || !s.Mock || s.DemoEnabled) && (r.Channel != "demo_balance" || !s.DemoEnabled || !s.Mock) {
-		return nil, balance.ErrUnavailable
-	}
-	if common.IsExperienceOrder(r.OrderNo) && r.Channel == "balance" {
-		return nil, common.NewBizError(40904, "体验订单不能使用真实余额")
 	}
 	var p model.Payment
 	e := s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		// Lock the business order before payment and wallet rows.
+		// Match the lock order used by card settlement.
 		o, e := readOrder(ctx, tx, user, r, true)
 		if e != nil {
 			return e
+		}
+		if r.OrderType == "garden_order" {
+			if err := s.checkGardenMock(ctx, tx, r.OrderNo); err != nil {
+				return err
+			}
 		}
 		e = tx.QueryRowCtx(ctx, &p, `SELECT id,payment_no,COALESCE(idempotency_key,'') idempotency_key,user_id,order_type,order_no,amount,channel,status,trade_no,create_time FROM payment WHERE idempotency_key=?`, r.OrderType+":"+r.OrderNo)
 		if e == nil {
@@ -179,28 +222,11 @@ func (s *Store) Pay(ctx context.Context, user string, r OrderRequest) (*model.Pa
 		if !errors.Is(e, sqlx.ErrNotFound) {
 			return e
 		}
-		if r.OrderType == "ai_report" && ((!s.DemoEnabled && (r.Channel != "balance" || !s.Enabled)) || (s.DemoEnabled && (r.Channel != "demo_balance" || !s.Mock))) {
-			return balance.ErrUnavailable
-		}
-		if o.Payable != 1 {
-			return balance.ErrConflict
-		}
-		gross := o.Cents
-		if r.QuoteID != "" {
-			if s.Growth == nil || r.Channel != "balance" {
-				return balance.ErrConflict
-			}
-			priced, err := s.Growth.PayableTx(ctx, tx, user, r.OrderType, r.OrderNo, r.QuoteID, gross, r.ExpectedCents)
-			if err != nil {
-				return err
-			}
-			o.Cents = priced.Payable
-		}
-		if o.Cents != r.ExpectedCents {
+		if o.Payable != 1 || o.Cents != r.ExpectedCents {
 			return balance.ErrConflict
 		}
 		no := "P" + strings.ReplaceAll(uuid.NewString(), "-", "")[:30]
-		trade := strings.ToUpper(r.Channel) + "-" + no
+		trade := "SIM-" + no
 		res, e := tx.ExecCtx(ctx, `INSERT INTO payment(payment_no,idempotency_key,user_id,order_type,order_no,amount,channel,status,trade_no,create_time) VALUES(?,?,?,?,?,?/100,?,'success',?,NOW())`, no, r.OrderType+":"+r.OrderNo, user, r.OrderType, r.OrderNo, o.Cents, r.Channel, trade)
 		if e != nil {
 			return e
@@ -209,48 +235,44 @@ func (s *Store) Pay(ctx context.Context, user string, r OrderRequest) (*model.Pa
 		if e != nil {
 			return e
 		}
-		if r.Channel == "balance" && s.Growth != nil {
-			if e = s.Growth.PaidTx(ctx, tx, user, r.OrderType, r.OrderNo, id, no, gross, o.Cents, r.QuoteID); e != nil {
-				return e
-			}
-		}
-		if r.Channel == "balance" {
-			if e = balance.Change(ctx, tx, user, "pay:"+no, "payment", no, -o.Cents, 0); e != nil {
-				return e
-			}
-		}
-		if r.Channel == "demo_balance" {
-			if e = balance.ChangeDemo(ctx, tx, user, "pay:"+no, "payment", no, -o.Cents, 0); e != nil {
-				return e
-			}
-		} else if e = points.Award(ctx, tx, id); e != nil {
-			return e
-		}
-		// Commit authoritative business status with cash. No paid-but-cancellable gap.
-		switch r.OrderType {
-		case "shop_order":
-			_, e = tx.ExecCtx(ctx, `UPDATE askxuan_order.shop_order SET status='paid' WHERE order_no=?`, r.OrderNo)
-		case "diy_order":
-			_, e = tx.ExecCtx(ctx, `UPDATE askxuan_diy.diy_order SET payment_status='success' WHERE order_no=?`, r.OrderNo)
-		case "booking":
-			_, e = tx.ExecCtx(ctx, `UPDATE askxuan_booking.booking SET status='pending',payment_no=?,payment_channel=?,payment_status='success' WHERE booking_no=?`, no, r.Channel, r.OrderNo)
-			if e == nil {
-				_, e = tx.ExecCtx(ctx, `INSERT INTO askxuan_booking.booking_status_log(booking_id,from_status,to_status,operator_id,operator_type,remark,create_time) VALUES(?,'pending_payment','pending',?,'user','支付成功，等待确认',NOW())`, r.OrderNo, user)
-			}
-		case "consultation":
-			_, e = tx.ExecCtx(ctx, `UPDATE askxuan_booking.consultation_order SET status='active',payment_no=?,payment_channel=?,payment_status='success',valid_from=NOW(),expires_at=DATE_ADD(NOW(),INTERVAL valid_hours HOUR) WHERE order_no=?`, no, r.Channel, r.OrderNo)
-		}
-		if e != nil {
-			return e
-		}
-		body, _ := json.Marshal(map[string]any{"paymentNo": no, "userId": user, "orderType": r.OrderType, "orderNo": r.OrderNo, "amount": float64(o.Cents) / 100, "channel": r.Channel, "action": "success"})
-		if e = mqoutbox.Enqueue(ctx, tx, "payment:"+no+":success", "payment", no, "payment.success", "payment.events", "", string(body)); e != nil {
-			return e
-		}
 		p = model.Payment{Id: id, PaymentNo: no, UserId: user, OrderType: r.OrderType, OrderNo: r.OrderNo, Amount: float64(o.Cents) / 100, Channel: r.Channel, Status: "success", TradeNo: trade}
-		return nil
+		return settleOrder(ctx, tx, &p)
 	})
 	return &p, e
+}
+
+func settleOrder(ctx context.Context, tx sqlx.Session, p *model.Payment) error {
+	var e error
+	no, user := p.PaymentNo, p.UserId
+	switch p.OrderType {
+	case "garden_order":
+		var changed sql.Result
+		changed, e = tx.ExecCtx(ctx, `UPDATE garden_order SET status='paid',paid_at=NOW(),valid_until=CASE WHEN days=0 THEN NULL WHEN days IN (365,3650) THEN DATE_ADD(NOW(), INTERVAL (days DIV 365) YEAR) ELSE DATE_ADD(NOW(),INTERVAL days DAY) END WHERE order_no=? AND user_id=? AND status='pending'`, p.OrderNo, user)
+		if e == nil {
+			if n, err := changed.RowsAffected(); err != nil || n != 1 {
+				return balance.ErrConflict
+			}
+		}
+	case "shop_order":
+		_, e = tx.ExecCtx(ctx, `UPDATE askxuan_order.shop_order SET status='paid' WHERE order_no=?`, p.OrderNo)
+	case "diy_order":
+		_, e = tx.ExecCtx(ctx, `UPDATE askxuan_diy.diy_order SET payment_status='success' WHERE order_no=?`, p.OrderNo)
+	case "booking":
+		_, e = tx.ExecCtx(ctx, `UPDATE askxuan_booking.booking SET status='pending',payment_no=?,payment_channel=?,payment_status='success' WHERE booking_no=?`, no, p.Channel, p.OrderNo)
+		if e == nil {
+			_, e = tx.ExecCtx(ctx, `INSERT INTO askxuan_booking.booking_status_log(booking_id,from_status,to_status,operator_id,operator_type,remark,create_time) VALUES(?,'pending_payment','pending',?,'user','支付成功，等待确认',NOW())`, p.OrderNo, user)
+		}
+	case "consultation":
+		_, e = tx.ExecCtx(ctx, `UPDATE askxuan_booking.consultation_order SET status='active',payment_no=?,payment_channel=?,payment_status='success',valid_from=NOW(),expires_at=DATE_ADD(NOW(),INTERVAL valid_hours HOUR) WHERE order_no=?`, no, p.Channel, p.OrderNo)
+	}
+	if e != nil {
+		return e
+	}
+	body, _ := json.Marshal(map[string]any{"paymentNo": no, "userId": user, "orderType": p.OrderType, "orderNo": p.OrderNo, "amount": p.Amount, "channel": p.Channel, "action": "success"})
+	if e = mqoutbox.Enqueue(ctx, tx, "payment:"+no+":success", "payment", no, "payment.success", "payment.events", "", string(body)); e != nil {
+		return e
+	}
+	return nil
 }
 
 // GrowthQuote creates a five-minute preview without reserving money. The order
@@ -260,7 +282,7 @@ func (s *Store) GrowthQuote(ctx context.Context, user string, r OrderRequest) (Q
 	if err != nil {
 		return quote, err
 	}
-	if quote.Payment != nil || s.Growth == nil || s.DemoEnabled || !s.Enabled || quote.Experience {
+	if r.OrderType == "garden_order" || quote.Payment != nil || s.Growth == nil || !quote.StripeEnabled || quote.Pending != "" {
 		return quote, nil
 	}
 	err = s.DB.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
@@ -270,6 +292,9 @@ func (s *Store) GrowthQuote(ctx context.Context, user string, r OrderRequest) (Q
 		}
 		if o.Payable != 1 {
 			return balance.ErrConflict
+		}
+		if e := s.noCardPending(ctx, tx, r); e != nil {
+			return e
 		}
 		p, e := s.Growth.PreviewTx(ctx, tx, user, r.OrderType, r.OrderNo, o.Cents)
 		if e != nil {
@@ -285,7 +310,7 @@ func (s *Store) GrowthQuote(ctx context.Context, user string, r OrderRequest) (Q
 	return quote, err
 }
 func (s *Store) Reserve(ctx context.Context, user string, r OrderRequest) (*growth.PriceQuote, error) {
-	if s.Growth == nil || s.DemoEnabled || !s.Enabled || common.IsExperienceOrder(r.OrderNo) {
+	if r.OrderType == "garden_order" || s.Growth == nil || s.Stripe == nil || s.Mock || common.IsExperienceOrder(r.OrderNo) {
 		return nil, balance.ErrUnavailable
 	}
 	var quote growth.PriceQuote
@@ -296,6 +321,16 @@ func (s *Store) Reserve(ctx context.Context, user string, r OrderRequest) (*grow
 		}
 		if o.Payable != 1 {
 			return balance.ErrConflict
+		}
+		if e := s.noCardPending(ctx, tx, r); e != nil {
+			return e
+		}
+		ok, e := s.Stripe.eligible(ctx, tx, r)
+		if e != nil {
+			return e
+		}
+		if !ok {
+			return balance.ErrUnavailable
 		}
 		quote, e = s.Growth.ReserveTx(ctx, tx, user, r.OrderType, r.OrderNo, r.QuoteID, r.OfferKind, r.CouponID, r.ExpectedCents, o.Cents)
 		return e

@@ -8,7 +8,7 @@ import (
 	"net/http"
 )
 
-var errReportPointsRetired = common.NewBizError(41001, "AI 报告已改为钱包余额支付，请更新页面后重试")
+var errReportPointsRetired = common.NewBizError(41001, "AI 报告请使用统一收银台支付，请更新页面后重试")
 
 // Keep an explicit tombstone for old clients. This endpoint performs no reads,
 // points debits, cash charges or entitlement mutations.

@@ -101,7 +101,7 @@ func (s *Store) ReconcilePayment(ctx context.Context, id int64) error {
 		if payment.Status == "refunded" {
 			return s.reverseLocked(ctx, tx, &a, &t)
 		}
-		if payment.Status != "success" || (payment.Channel != "balance" && payment.Channel != "wechat" && payment.Channel != "alipay") {
+		if payment.Status != "success" || (payment.Channel != "stripe" && payment.Channel != "balance" && payment.Channel != "wechat" && payment.Channel != "alipay") {
 			return ErrChanged
 		}
 		completed, paused, e := completionFacts(ctx, tx, t, s.now().Unix())

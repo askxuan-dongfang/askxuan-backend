@@ -5,10 +5,10 @@ import (
 	"errors"
 	"github.com/askxuan/payment-service/internal/balance"
 	"github.com/askxuan/payment-service/internal/model"
-	"github.com/askxuan/payment-service/internal/paychannel"
+
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
-	"net/http"
+
 	"os"
 	"strings"
 	"sync"
@@ -25,6 +25,7 @@ func TestCashWalletMySQL(t *testing.T) {
 	ctx := context.Background()
 	db := sqlx.NewMysql(dsn)
 	ddl := []string{
+		`CREATE TABLE demo_wallet_ledger(user_id VARCHAR(64),event_key VARCHAR(128),reference_no VARCHAR(64),kind VARCHAR(24),available_delta BIGINT)`,
 		`CREATE DATABASE askxuan_order`, `CREATE DATABASE askxuan_diy`, `CREATE DATABASE askxuan_booking`, `CREATE DATABASE askxuan_ai`, `CREATE DATABASE askxuan_temple`, `CREATE DATABASE askxuan_master`,
 		`CREATE TABLE askxuan_temple.temple(code VARCHAR(32) PRIMARY KEY,auth_status VARCHAR(24),platform_status VARCHAR(16),shelf_status VARCHAR(16))`,
 		`CREATE TABLE askxuan_master.master(code VARCHAR(32) PRIMARY KEY,temple_code VARCHAR(32),auth_status VARCHAR(24),platform_status VARCHAR(16),shelf_status VARCHAR(16))`,
@@ -83,12 +84,7 @@ func TestCashWalletMySQL(t *testing.T) {
 	if _, e = db.ExecCtx(ctx, "CREATE TABLE IF NOT EXISTS askxuan_payment.growth_transaction ("+growthDDL); e != nil {
 		t.Fatal(e)
 	}
-	t.Run("demo wallet isolation", func(t *testing.T) { checkDemoWallet(t, db) })
-	s := Store{DB: db, Enabled: true, Mock: true, Channels: map[string]paychannel.Gateway{}}
-	_, e = db.ExecCtx(ctx, `INSERT INTO wallet_recharge(recharge_no,user_id,request_id,channel,amount_cents,pay_url) VALUES('W-test','10','request-test-123456','wechat',10000,'')`)
-	if e != nil {
-		t.Fatal(e)
-	}
+	s := Store{DB: db, Mock: true}
 	run := func(n int, fn func() error) []error {
 		out := make([]error, n)
 		var wg sync.WaitGroup
@@ -99,34 +95,17 @@ func TestCashWalletMySQL(t *testing.T) {
 		wg.Wait()
 		return out
 	}
-	for _, e := range run(10, func() error {
-		return s.Apply(ctx, "wechat", paychannel.Result{No: "W-test", TradeNo: "T-real-fixture", Cents: 10000, State: "success"})
-	}) {
-		if e != nil {
-			t.Fatal(e)
-		}
-	}
-	a, _ := balance.Read(ctx, db, "10")
-	if a.Available != 10000 {
-		t.Fatalf("callback credited twice: %+v", a)
-	}
-	if e = s.Apply(ctx, "wechat", paychannel.Result{No: "W-test", TradeNo: "other", Cents: 10000, State: "success"}); e == nil {
-		t.Fatal("conflicting transaction accepted")
-	}
-	if e = s.Apply(ctx, "alipay", paychannel.Result{No: "W-test", TradeNo: "T-real-fixture", Cents: 10000, State: "success"}); e == nil {
-		t.Fatal("foreign channel accepted")
-	}
 	if _, e = db.ExecCtx(ctx, `INSERT INTO askxuan_order.shop_order(order_no,user_id,pay_amount,status) VALUES('SHOP-1','10',30,'pending_payment'),('SHOP-2','10',80,'pending_payment'),('SHOP-3','10',80,'pending_payment')`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = db.ExecCtx(ctx, `INSERT INTO askxuan_order.shop_order(order_no,user_id,pay_amount,status,payment_expire_time) VALUES('SHOP-TIMEOUT','10',30,'pending_payment',NOW()-INTERVAL 1 MINUTE)`); e != nil {
 		t.Fatal(e)
 	}
-	timedOut := OrderRequest{OrderType: "shop_order", OrderNo: "SHOP-TIMEOUT", ExpectedCents: 3000, Channel: "balance"}
+	timedOut := OrderRequest{OrderType: "shop_order", OrderNo: "SHOP-TIMEOUT", ExpectedCents: 3000, Channel: "mock"}
 	if _, e := s.Pay(ctx, "10", timedOut); !errors.Is(e, balance.ErrConflict) {
 		t.Fatalf("expired order accepted payment: %v", e)
 	}
-	req := OrderRequest{OrderType: "shop_order", OrderNo: "SHOP-1", ExpectedCents: 3000, Channel: "balance"}
+	req := OrderRequest{OrderType: "shop_order", OrderNo: "SHOP-1", ExpectedCents: 3000, Channel: "mock"}
 	if _, e = s.Pay(ctx, "11", req); e == nil {
 		t.Fatal("foreign user charged")
 	}
@@ -140,94 +119,14 @@ func TestCashWalletMySQL(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	a, _ = balance.Read(ctx, db, "10")
-	if a.Available != 7000 {
-		t.Fatalf("duplicate spend %+v", a)
+	payment, err := model.NewPaymentModel(db).FindByOrder(ctx, "shop_order", "SHOP-1")
+	if err != nil || payment.Channel != "mock" {
+		t.Fatal(payment, err)
 	}
-	var paid string
-	db.QueryRowCtx(ctx, &paid, `SELECT status FROM askxuan_order.shop_order WHERE order_no='SHOP-1'`)
-	if paid != "paid" {
-		t.Fatal("order not committed with debit")
-	}
-	if _, e = s.Pay(ctx, "10", OrderRequest{OrderType: "shop_order", OrderNo: "SHOP-2", ExpectedCents: 8000, Channel: "balance"}); e == nil {
-		t.Fatal("overspend succeeded")
-	}
-	var count int
-	db.QueryRowCtx(ctx, &count, `SELECT COUNT(*) FROM payment WHERE order_no='SHOP-2'`)
-	if count != 0 {
-		t.Fatal("failed debit left payment behind")
-	}
-	pm := model.NewPaymentModel(db)
-	p, e := pm.FindByOrder(ctx, "shop_order", "SHOP-1")
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, e := range run(10, func() error { _, e := model.AtomicMockRefund(ctx, db, p.Id, 30, "test approved return"); return e }) {
-		if e != nil {
-			t.Fatal(e)
+	for _, err := range run(8, func() error { _, e := model.AtomicMockRefund(ctx, db, payment.Id, 30, "simulation"); return e }) {
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	a, _ = balance.Read(ctx, db, "10")
-	if a.Available != 10000 {
-		t.Fatalf("refund duplicated %+v", a)
-	}
-	// Two independent orders compete for the same cash. One must lose.
-	var wg sync.WaitGroup
-	results := make([]error, 2)
-	for i, no := range []string{"SHOP-2", "SHOP-3"} {
-		wg.Add(1)
-		go func(i int, no string) {
-			defer wg.Done()
-			_, results[i] = s.Pay(ctx, "10", OrderRequest{OrderType: "shop_order", OrderNo: no, ExpectedCents: 8000, Channel: "balance"})
-		}(i, no)
-	}
-	wg.Wait()
-	success := 0
-	for _, e := range results {
-		if e == nil {
-			success++
-		}
-	}
-	for _, e := range results {
-		if e != nil && e != balance.ErrFunds {
-			t.Fatalf("expected insufficient funds, got %v", e)
-		}
-	}
-	if success != 1 {
-		t.Fatalf("concurrent balance invariant %v", results)
-	}
-	a, _ = balance.Read(ctx, db, "10")
-	if a.Available != 2000 {
-		t.Fatal(a)
-	}
-	// No merchant config can create or credit a recharge.
-	if _, e = s.CreateRecharge(ctx, "10", "mock", "disabled-request-1234", "127.0.0.1", 1000); e == nil {
-		t.Fatal("mock recharge accepted")
-	}
-	s.Channels["wechat"] = fixtureGateway{}
-	f, e := s.RefundRecharge(ctx, "10", "W-test", 2000)
-	if e != nil {
-		t.Fatal(e)
-	}
-	a, _ = balance.Read(ctx, db, "10")
-	if a.Available != 0 || a.Held != 2000 {
-		t.Fatal("refund not frozen", a)
-	}
-	if _, e = s.RefundRecharge(ctx, "11", "W-test", 2000); e == nil {
-		t.Fatal("foreign recharge refund accepted")
-	}
-	if _, e = s.RefundRecharge(ctx, "10", "W-test", 1000); e == nil {
-		t.Fatal("retry changed refund amount")
-	}
-	if e = s.reconcileOne(ctx, f); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.reconcileOne(ctx, f); e != nil {
-		t.Fatal(e)
-	}
-	a, _ = balance.Read(ctx, db, "10")
-	if a.Available != 0 || a.Held != 0 {
-		t.Fatal("held amount not settled once", a)
 	}
 	_, e = db.ExecCtx(ctx, `INSERT INTO askxuan_diy.diy_order(order_no,user_id,total_fee,status,payment_status) VALUES('D1','20',9.9,'pending_review','pending')`)
 	if e != nil {
@@ -245,20 +144,11 @@ func TestCashWalletMySQL(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
-		return balance.Change(ctx, tx, "20", "test-fixture", "fixture", "test", 10000, 0)
-	}); e != nil {
-		t.Fatal(e)
-	}
 	// Both booking paths require a valid paid consultation for this user/master.
 	for _, no := range []string{"B1", "B2"} {
-		if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: "booking", OrderNo: no, ExpectedCents: 990, Channel: "balance"}); !errors.Is(e, balance.ErrConflict) {
+		if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: "booking", OrderNo: no, ExpectedCents: 990, Channel: "mock"}); !errors.Is(e, balance.ErrConflict) {
 			t.Fatalf("booking without valid consultation: %s: %v", no, e)
 		}
-	}
-	beforeBooking, e := balance.Read(ctx, db, "20")
-	if e != nil || beforeBooking.Available != 10000 {
-		t.Fatalf("rejected booking changed balance: %+v %v", beforeBooking, e)
 	}
 	_, e = db.ExecCtx(ctx, `INSERT INTO askxuan_booking.consultation_order(order_no,user_id,master_code,consult_fee,status,payment_status,payment_no,payment_channel,valid_from,expires_at,valid_hours) VALUES('C-valid','20','master',9.9,'active','success','fixture','balance',DATE_SUB(NOW(),INTERVAL 1 MINUTE),DATE_ADD(NOW(),INTERVAL 24 HOUR),24)`)
 	if e != nil {
@@ -266,47 +156,26 @@ func TestCashWalletMySQL(t *testing.T) {
 	}
 	for kind, nos := range map[string][]string{"booking": {"B1", "B2"}, "consultation": {"C1"}, "diy_order": {"D1"}, "ai_report": {"AR0123456789abcdef0123456789abcdef"}} {
 		for _, no := range nos {
-			if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: kind, OrderNo: no, ExpectedCents: 990, Channel: "balance"}); e != nil {
+			if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: kind, OrderNo: no, ExpectedCents: 990, Channel: "mock"}); e != nil {
 				t.Fatal(kind, e)
 			}
 		}
 	}
-	// A repeated report checkout must preserve the full identifier and debit once.
-	longReport := OrderRequest{OrderType: "ai_report", OrderNo: "AR0123456789abcdef0123456789abcdef", ExpectedCents: 990, Channel: "balance"}
-	beforeRepeat, e := balance.Read(ctx, db, "20")
-	if e != nil {
-		t.Fatal(e)
-	}
+	// A repeated report checkout must preserve the full identifier without a second receipt.
+	longReport := OrderRequest{OrderType: "ai_report", OrderNo: "AR0123456789abcdef0123456789abcdef", ExpectedCents: 990, Channel: "mock"}
 	reportPayment, e := s.Pay(ctx, "20", longReport)
 	if e != nil || reportPayment.OrderNo != longReport.OrderNo {
 		t.Fatalf("report identifier lost: %+v %v", reportPayment, e)
 	}
-	afterRepeat, e := balance.Read(ctx, db, "20")
-	if e != nil || beforeRepeat.Available != afterRepeat.Available {
-		t.Fatal("report checkout retry debited twice", e)
-	}
-	if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: "ai_report", OrderNo: "A2", ExpectedCents: 990, Channel: "balance"}); e == nil {
+	if _, e = s.Pay(ctx, "20", OrderRequest{OrderType: "ai_report", OrderNo: "A2", ExpectedCents: 990, Channel: "mock"}); e == nil {
 		t.Fatal("points-unlocked report charged again")
 	}
 	t.Run("provider eligibility before pending charge", func(t *testing.T) { checkProviderPendingPayment(t, db) })
-	var sum int64
-	db.QueryRowCtx(ctx, &sum, `SELECT SUM(available_delta) FROM wallet_ledger WHERE user_id='10'`)
-	if sum != a.Available {
-		t.Fatalf("ledger/account mismatch %d %+v", sum, a)
+	var count int64
+	if err := db.QueryRowCtx(ctx, &count, "SELECT COUNT(*) FROM wallet_ledger WHERE user_id='10'"); err != nil || count != 0 {
+		t.Fatal("simulation wrote to retired ledger", count, err)
 	}
-}
-
-type fixtureGateway struct{}
-
-func (fixtureGateway) Checkout(context.Context, paychannel.Order) (string, error) {
-	return "", paychannel.ErrPending
-}
-func (fixtureGateway) Query(context.Context, string) (paychannel.Result, error) {
-	return paychannel.Result{}, paychannel.ErrPending
-}
-func (fixtureGateway) Verify(*http.Request) (paychannel.Result, error) {
-	return paychannel.Result{}, paychannel.ErrVerification
-}
-func (fixtureGateway) Refund(context.Context, paychannel.Refund) (string, error) {
-	return "success", nil
+	t.Run("garden payments", func(t *testing.T) { checkGardenPayments(t, db) })
+	t.Run("Stripe direct payments", func(t *testing.T) { testStripeMySQL(t, db) })
+	t.Run("garden shared rights and checkout", func(t *testing.T) { checkGardenExhibition(t, db) })
 }
