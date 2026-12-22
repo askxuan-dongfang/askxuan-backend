@@ -104,6 +104,33 @@ func TestStudioIntegration(t *testing.T) {
 		}
 		return env.Data
 	}
+	t.Run("only platform super can change mock review", func(t *testing.T) {
+		adminToken := func(role string) string {
+			v, e := common.GenAccessToken(secret, common.TokenInfo{UserId: 99004, UserType: "admin", Roles: []string{role}, ClientID: "platform-admin"}, 7200)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return v
+		}
+		path := "/admin/diy/review-policy"
+		super, shop := adminToken("platform_super"), adminToken("shop_admin")
+		call("GET", path, owner, nil, false)
+		call("PUT", path, shop, map[string]bool{"enabled": true}, false)
+		call("PUT", path, super, map[string]string{"enabled": "false"}, false)
+		call("PUT", path, super, map[string]any{}, false)
+		if call("GET", path, shop, nil, true)["enabled"] != false {
+			t.Fatal("must start off")
+		}
+		if call("PUT", path, super, map[string]bool{"enabled": true}, true)["enabled"] != true {
+			t.Fatal("enable failed")
+		}
+		if call("GET", path, shop, nil, true)["enabled"] != true {
+			t.Fatal("shop readback failed")
+		}
+		if call("PUT", path, super, map[string]bool{"enabled": false}, true)["enabled"] != false {
+			t.Fatal("disable failed")
+		}
+	})
 	document, _ := json.Marshal(map[string]any{"version": 2, "wristSizeMm": 160, "fitAllowanceMm": 8, "beads": []any{map[string]any{"materialId": mat.Id, "spec": "10mm", "unitPrice": .01, "image": "https://evil.invalid/fake.jpg"}}, "cord": map[string]any{"materialId": cord.Id, "spec": "1mm", "quantity": 999}, "items": []any{map[string]any{"materialId": 9999, "quantity": 99}}})
 	// Current H5 and iOS clients omit status: saving a draft cannot publish it.
 	save := map[string]any{"userId": "99002", "name": "青金 · 月色", "description": "独立测试作品", "designData": string(document), "totalPrice": .01}

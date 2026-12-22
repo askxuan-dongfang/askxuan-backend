@@ -172,7 +172,19 @@ func handlePaymentNotify(ctx context.Context, svcCtx *svc.ServiceContext) func([
 		}
 		logx.Infof("收到支付成功通知: orderNo=%s orderType=%s", evt.OrderNo, evt.OrderType)
 
-		return svcCtx.CreatorEarningModel.RecordPaymentSuccess(ctx, evt.OrderNo, evt.PaymentNo)
+		if err := svcCtx.CreatorEarningModel.RecordPaymentSuccess(ctx, evt.OrderNo, evt.PaymentNo); err != nil {
+			return err
+		}
+		if evt.Channel == "mock" {
+			approved, err := model.AutoReviewMockOrder(ctx, svcCtx.DB, evt.OrderNo, evt.PaymentNo)
+			if err != nil {
+				// Payment handling is complete. A review outage must not replay it.
+				logx.Errorf("模拟手串自动审核不可用，保留人工核对 orderNo=%s: %v", evt.OrderNo, err)
+			} else if approved {
+				logx.Infof("模拟手串自动审核通过 orderNo=%s", evt.OrderNo)
+			}
+		}
+		return nil
 	}
 }
 

@@ -39,6 +39,7 @@ type BlessingComplete struct {
 
 // PaymentNotify 支付通知事件（与 payment-service 的 PaymentNotify 对齐）
 type PaymentNotify struct {
+	Channel   string  `json:"channel"`
 	PaymentNo string  `json:"paymentNo"`
 	UserId    string  `json:"userId"`
 	OrderType string  `json:"orderType"` // booking/shop_order/diy_order

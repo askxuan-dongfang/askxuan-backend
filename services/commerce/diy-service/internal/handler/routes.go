@@ -50,6 +50,8 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	})
 	// ===== 商城台路由 =====
 	server.AddRoutes([]rest.Route{
+		{Method: http.MethodGet, Path: "/api/v1/admin/diy/review-policy", Handler: auth.AuthFunc(adminDesign.AdminAuthFunc(reviewPolicy(svcCtx)))},
+		{Method: http.MethodPut, Path: "/api/v1/admin/diy/review-policy", Handler: auth.AuthFunc(adminDesign.AdminAuthFunc(reviewPolicy(svcCtx)))},
 		{Method: http.MethodGet, Path: "/api/v1/admin/diy/orders", Handler: adminDiyOrderListHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/api/v1/admin/diy/orders/:id", Handler: adminDiyOrderDetailHandler(svcCtx)},
 		{Method: http.MethodPut, Path: "/api/v1/admin/diy/orders/:id/review", Handler: adminDiyOrderReviewHandler(svcCtx)},

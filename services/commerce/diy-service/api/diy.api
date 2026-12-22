@@ -305,6 +305,10 @@ type (
 // ==================== 商城台接口 ====================
 
 type (
+    MockReviewPolicy {
+        Enabled bool `json:"enabled"`
+    }
+
     AdminDiyOrderListReq {
         Status string `form:"status,optional"`
         Page   int    `form:"page,default=1"`
@@ -504,6 +508,12 @@ service diy-service {
     jwt: Auth
 )
 service diy-service {
+    @handler adminDiyReviewPolicy
+    get /review-policy returns (MockReviewPolicy)
+
+    @handler adminDiyReviewPolicyUpdate
+    put /review-policy (MockReviewPolicy) returns (MockReviewPolicy)
+
     @handler adminDiyOrderList
     get /orders (AdminDiyOrderListReq) returns (AdminDiyOrderListResp)
 

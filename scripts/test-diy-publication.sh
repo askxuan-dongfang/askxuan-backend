@@ -41,4 +41,5 @@ export DIY_PUBLICATION_APP_TEST_DSN="diy_publication_app:disposable-publication-
 export DIY_PLAZA_APP_TEST_DSN="diy_user:disposable-plaza-test@tcp(127.0.0.1:$port)/askxuan_diy?charset=utf8mb4&parseTime=false"
 export DIY_STUDIO_TEST=1
 GOMAXPROCS=2 go test -p 2 ./services/commerce/diy-service/internal/model -run 'TestPublicationMySQL' -count=1 -v
+GOMAXPROCS=2 go test -p 2 ./services/commerce/diy-service -run TestReviewPolicyMySQL -count=1 -v
 GOMAXPROCS=2 go test -p 2 ./services/commerce/diy-service/internal/handler -run TestStudioIntegration -count=1 -v
