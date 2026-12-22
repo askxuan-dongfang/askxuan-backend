@@ -188,6 +188,14 @@ func (m *defaultDiyOrderModel) FindListByUser(ctx context.Context, userId, statu
 }
 
 func (m *defaultDiyOrderModel) FindListAdmin(ctx context.Context, status string, page, size int) ([]*DiyOrder, int64, error) {
+	// Customer "pending" combines the two states. The admin queue must
+	// apply its payment filter before counting or paginating.
+	if status == "pending_payment" {
+		return m.findList(ctx, "status='pending_review' AND payment_status='pending'", nil, page, size)
+	}
+	if status == DiyStatusPendingReview {
+		return m.findList(ctx, "status='pending_review' AND payment_status='success'", nil, page, size)
+	}
 	where, args := buildDiyOrderWhere("", status)
 	return m.findList(ctx, where, args, page, size)
 }
