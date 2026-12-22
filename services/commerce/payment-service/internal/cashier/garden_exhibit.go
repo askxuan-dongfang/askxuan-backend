@@ -29,19 +29,11 @@ func (s *Store) gardenMode() string {
 }
 
 func (s *Store) gardenCatalog() []GardenProduct {
-	if s.gardenMode() == "mock" {
-		return gardenProducts
-	}
-	if s.gardenMode() == "" {
+	policy, err := readGardenPolicy()
+	if err != nil {
 		return nil
 	}
-	allowed := []GardenProduct{}
-	for _, p := range gardenProducts {
-		if slices.Contains(s.Stripe.GardenSKUs, p.SKU) {
-			allowed = append(allowed, p)
-		}
-	}
-	return allowed
+	return policy.catalog(s)
 }
 func (c *Stripe) gardenEligible(ctx context.Context, q querySession, no string) (bool, error) {
 	if len(c.GardenSKUs) == 0 {
@@ -101,7 +93,11 @@ const displayFields = `SELECT e.public_id,o.site,o.hall,o.sku,o.title,o.category
 
 func (s *Store) GardenHall(ctx context.Context, user string, site int) (GardenCourtyard, error) {
 	result := GardenCourtyard{Displays: []GardenDisplay{}}
-	if site < 21 || site > 28 {
+	policy, err := readGardenPolicy()
+	if err != nil {
+		return result, err
+	}
+	if !slices.ContainsFunc(policy.Slots, func(slot GardenSlot) bool { return slot.Site == site && slot.Enabled }) {
 		return result, common.ErrParam
 	}
 	mode := s.gardenMode()
@@ -109,7 +105,7 @@ func (s *Store) GardenHall(ctx context.Context, user string, site int) (GardenCo
 		return result, balance.ErrUnavailable
 	}
 	// Paid bells are transient events. An old bell must never sound on re-entry.
-	err := s.DB.QueryRowsPartialCtx(ctx, &result.Displays, displayFields+`
+	err = s.DB.QueryRowsPartialCtx(ctx, &result.Displays, displayFields+`
  AND e.site=? AND e.visibility='public' AND (o.category<>'bell' OR o.paid_at>=NOW()-INTERVAL 90 SECOND)
  ORDER BY o.paid_at DESC,o.id DESC`, user, mode, site)
 	if err != nil {
@@ -151,7 +147,14 @@ func (s *Store) GardenVisit(ctx context.Context, user string, in GardenVisit) (G
 			return err
 		}
 		if in.Action == "incense" {
-			mins := map[int]int{21: 480, 22: 480, 23: 540, 24: 540, 25: 420, 26: 420, 27: 330, 28: 420}[key.Site]
+			policy, e := readGardenPolicy()
+			if e != nil {
+				return e
+			}
+			mins, e := policy.offset(key.Site)
+			if e != nil {
+				return e
+			}
 			if _, err = tx.ExecCtx(ctx, `INSERT INTO garden_incense(order_no,visitor,visited_on)
      VALUES(?,?,DATE(UTC_TIMESTAMP()+INTERVAL ? MINUTE)) ON DUPLICATE KEY UPDATE visited_on=visited_on`, key.No, user, mins); err != nil {
 				return err

@@ -64,6 +64,7 @@ type GardenDetails struct {
 	Died       string `json:"died,omitempty"`
 }
 type GardenRequest struct {
+	Version   int64         `json:"version"`
 	RequestID string        `json:"requestId"`
 	SKU       string        `json:"sku"`
 	Site      int           `json:"site"`
@@ -127,7 +128,17 @@ func (s *Store) Garden(ctx context.Context, user string) (map[string]any, error)
 	if s.Stripe != nil {
 		channel = "stripe"
 	}
-	return map[string]any{"currency": "CNY", "channel": channel, "mode": mode, "products": s.gardenCatalog(), "orders": rows}, nil
+	policy, e := readGardenPolicy()
+	if e != nil {
+		return nil, e
+	}
+	limits := map[string][]string{}
+	for _, offer := range policy.Products {
+		if len(offer.Venues) > 0 {
+			limits[offer.SKU] = offer.Venues
+		}
+	}
+	return map[string]any{"currency": "CNY", "channel": channel, "mode": mode, "products": policy.catalog(s), "version": policy.Version, "limits": limits, "orders": rows}, nil
 }
 
 func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) (string, error) {
@@ -135,18 +146,21 @@ func (s *Store) CreateGarden(ctx context.Context, user string, r GardenRequest) 
 	if mode == "" {
 		return "", balance.ErrUnavailable
 	}
+	policy, e := readGardenPolicy()
+	if e != nil {
+		return "", e
+	}
+	if policy.Version > 1 && policy.Version != r.Version {
+		return "", common.NewBizError(40912, "目录已更新，请刷新后重新确认价格")
+	}
 	var item GardenProduct
-	for _, p := range s.gardenCatalog() {
+	for _, p := range policy.catalog(s) {
 		if p.SKU == r.SKU {
 			item = p
 			break
 		}
 	}
-	halls := 6
-	if r.Site >= 21 && r.Site < 29 {
-		halls = []int{6, 5, 2, 3, 2, 2, 1, 1}[r.Site-21]
-	}
-	if _, err := uuid.Parse(r.RequestID); err != nil || item.SKU == "" || r.Site < 21 || r.Site >= 29 || r.Hall < 0 || r.Hall >= halls {
+	if _, err := uuid.Parse(r.RequestID); err != nil || item.SKU == "" || !policy.allows(r) {
 		return "", common.ErrParam
 	}
 	d := r.Details
