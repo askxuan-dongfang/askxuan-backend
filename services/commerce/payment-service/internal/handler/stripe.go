@@ -43,6 +43,23 @@ func registerReconciliation(server *rest.Server, s *svc.ServiceContext) {
 	admin := &middleware.AdminAuthConfig{AllowedRoles: []string{"platform_super"}}
 	const path = "/api/v1/payments/reconciliation"
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: path, Handler: auth.AuthFunc(admin.AdminAuthFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("view") == "shifang" {
+			page, pe := strconv.Atoi(q.Get("page"))
+			site, se := strconv.Atoi(q.Get("site"))
+			days, de := strconv.Atoi(q.Get("days"))
+			if pe != nil || se != nil || de != nil {
+				common.JsonError(w, common.ErrParam)
+				return
+			}
+			result, err := s.Cashier.GardenLedger(r.Context(), page, site, days, q.Get("state"), q.Get("category"), q.Get("no"))
+			if err != nil {
+				cashError(w, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			common.Ok(w, result)
+			return
+		}
 		type row struct {
 			OrderType string `db:"order_type" json:"orderType"`
 			No        string `db:"payment_no" json:"paymentNo"`
@@ -76,6 +93,19 @@ func registerReconciliation(server *rest.Server, s *svc.ServiceContext) {
 		common.Ok(w, map[string]any{"items": rows[:min(len(rows), 20)], "hasMore": len(rows) > 20})
 	}))})
 	server.AddRoute(rest.Route{Method: http.MethodPost, Path: path, Handler: auth.AuthFunc(admin.AdminAuthFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("view") == "shifang" {
+			var input cashier.GardenAdminAction
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input) != nil {
+				common.JsonError(w, common.ErrParam)
+				return
+			}
+			if err := s.Cashier.ManageGarden(r.Context(), input); err != nil {
+				cashError(w, err)
+				return
+			}
+			common.Ok(w, map[string]bool{"accepted": true})
+			return
+		}
 		var body struct {
 			No string `json:"paymentNo"`
 		}

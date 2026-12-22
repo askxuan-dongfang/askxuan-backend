@@ -178,4 +178,5 @@ func TestCashWalletMySQL(t *testing.T) {
 	t.Run("garden payments", func(t *testing.T) { checkGardenPayments(t, db) })
 	t.Run("Stripe direct payments", func(t *testing.T) { testStripeMySQL(t, db) })
 	t.Run("garden shared rights and checkout", func(t *testing.T) { checkGardenExhibition(t, db) })
+	t.Run("garden admin catalog and refund", func(t *testing.T) { checkAdminGarden(t, db) })
 }
