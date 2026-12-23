@@ -62,7 +62,7 @@ INSERT INTO `diy_material_catalog` (`name`,`spec`,`unit_price`,`unit`,`category`
 ('紫水晶','8mm',12.00,'颗','main_bead','fire','crystal','round',8,'#79579E','crystal','faceted',0.58,'',500,'on_shelf'),
 ('茶晶','10mm',16.00,'颗','main_bead','earth','crystal','round',10,'#725546','crystal','polished',0.48,'',400,'on_shelf'),
 ('粉晶','8mm',10.00,'颗','main_bead','fire','crystal','round',8,'#D98FA1','crystal','polished',0.54,'',600,'on_shelf'),
-('海蓝宝','8mm',38.00,'颗','main_bead','water','crystal','faceted',8,'#77ACC4','crystal','faceted',0.66,'',220,'on_shelf'),
+('海蓝宝','8mm',38.00,'颗','main_bead','water','gemstone','faceted',8,'#77ACC4','crystal','faceted',0.66,'',220,'on_shelf'),
 ('黄水晶切面珠','8mm',22.00,'颗','main_bead','earth','crystal','faceted',8,'#D6A42C','crystal','faceted',0.62,'',320,'on_shelf'),
 ('虎眼石','10mm',9.00,'颗','main_bead','earth','gemstone','round',10,'#A36C22','tiger_eye','polished',0.08,'',500,'on_shelf'),
 ('绿松石工艺珠','10mm',35.00,'颗','main_bead','wood','gemstone','round',10,'#4B9B93','turquoise','polished',0.03,'',240,'on_shelf'),
