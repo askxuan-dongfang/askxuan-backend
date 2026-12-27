@@ -1055,6 +1055,8 @@ CREATE TABLE IF NOT EXISTS `device_token` (
   `client_type` VARCHAR(32) NOT NULL DEFAULT 'customer' COMMENT 'customer/master',
   `platform` VARCHAR(16) NOT NULL DEFAULT 'ios' COMMENT 'ios/android',
   `device_token` VARCHAR(255) NOT NULL COMMENT 'APNs/厂商推送 token',
+  `chat_identity` VARCHAR(64) NOT NULL DEFAULT '',
+  `apns_environment` VARCHAR(16) NOT NULL DEFAULT 'production',
   `bundle_id` VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'iOS bundle id',
   `app_version` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '客户端版本',
   `status` VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'active/inactive',
@@ -1062,6 +1064,7 @@ CREATE TABLE IF NOT EXISTS `device_token` (
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_device_token` (`device_token`),
+  KEY `idx_device_chat` (`chat_identity`,`status`),
   KEY `idx_user_client` (`user_id`,`client_type`),
   KEY `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备推送 token';

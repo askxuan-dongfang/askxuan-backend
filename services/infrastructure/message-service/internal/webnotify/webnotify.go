@@ -19,15 +19,36 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/askxuan/common"
 	"github.com/askxuan/common/mqoutbox"
+	"github.com/askxuan/common/push"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
 type Service struct {
 	db      sqlx.SqlConn
 	options webpush.Options
+	apple   appleSender
 }
 
+// Browser and Apple notifications share one relay. A configuration error
+// on one channel must not disable the other channel.
 func FromEnv(db sqlx.SqlConn) (*Service, error) {
+	s, webErr := browserFromEnv(db)
+	path, key, team := os.Getenv("APNS_KEY_FILE"), os.Getenv("APNS_KEY_ID"), os.Getenv("APNS_TEAM_ID")
+	if path == "" && key == "" && team == "" {
+		return s, webErr
+	}
+	client, err := push.NewAPNS(path, key, team)
+	if err != nil {
+		return s, errors.Join(webErr, errors.New("APNs requires a readable signing key, key ID and team ID"))
+	}
+	if s == nil {
+		s = &Service{db: db}
+	}
+	s.apple = client.SendUntil
+	return s, webErr
+}
+
+func browserFromEnv(db sqlx.SqlConn) (*Service, error) {
 	pub, priv, subject := os.Getenv("WEB_PUSH_VAPID_PUBLIC_KEY"), os.Getenv("WEB_PUSH_VAPID_PRIVATE_KEY"), os.Getenv("WEB_PUSH_VAPID_SUBJECT")
 	if pub == "" && priv == "" && subject == "" {
 		return nil, nil
@@ -74,7 +95,7 @@ func validEndpoint(endpoint string) bool {
 }
 
 func (s *Service) Subscribe(ctx context.Context, recipient, audience string, sub webpush.Subscription) error {
-	if s == nil {
+	if s.PublicKey() == "" {
 		return common.ErrNotImplemented
 	}
 	key, keyErr := base64.RawURLEncoding.DecodeString(sub.Keys.P256dh)
@@ -96,7 +117,7 @@ func (s *Service) Subscribe(ctx context.Context, recipient, audience string, sub
 }
 
 func (s *Service) Unsubscribe(ctx context.Context, recipient, endpoint string) error {
-	if s == nil {
+	if s.PublicKey() == "" {
 		return nil
 	}
 	if endpoint == "" || len(endpoint) > 2048 {
@@ -112,6 +133,14 @@ func (s *Service) QueueMessage(ctx context.Context, tx sqlx.Session, recipient s
 	if s == nil {
 		return nil
 	}
+	if s.apple != nil {
+		if err := queueAppleMessage(ctx, tx, recipient, id); err != nil {
+			return err
+		}
+	}
+	if s.PublicKey() == "" {
+		return nil
+	}
 	_, err := tx.ExecCtx(ctx, `INSERT INTO event_outbox (event_key,aggregate_type,aggregate_id,event_type,exchange_name,payload)
 		SELECT CONCAT('message:',?,':',id),'message',?,'message','web_push',JSON_OBJECT('subscriptionId',id,'recipient',user_id,'sourceId',?)
 		FROM web_push_subscription WHERE user_id=?`, id, id, id, recipient)
@@ -120,6 +149,14 @@ func (s *Service) QueueMessage(ctx context.Context, tx sqlx.Session, recipient s
 
 func (s *Service) QueueAnnouncement(ctx context.Context, tx sqlx.Session, id int64) error {
 	if s == nil {
+		return nil
+	}
+	if s.apple != nil {
+		if err := queueAppleAnnouncement(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	if s.PublicKey() == "" {
 		return nil
 	}
 	_, err := tx.ExecCtx(ctx, `INSERT IGNORE INTO event_outbox (event_key,aggregate_type,aggregate_id,event_type,exchange_name,payload)
@@ -137,6 +174,12 @@ func (s *Service) Start(ctx context.Context) {
 }
 
 func (s *Service) deliver(ctx context.Context, job mqoutbox.Message) error {
+	if job.Exchange == "apns" {
+		return s.deliverApple(ctx, job)
+	}
+	if job.Exchange != "web_push" || s.PublicKey() == "" {
+		return errors.New("notification channel unavailable")
+	}
 	var target struct {
 		SubscriptionID int64  `json:"subscriptionId"`
 		Recipient      string `json:"recipient"`
