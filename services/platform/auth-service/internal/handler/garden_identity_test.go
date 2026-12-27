@@ -116,3 +116,59 @@ func TestGardenEmailAndGoogleMySQL(t *testing.T) {
 		t.Fatal("email alone is not an identity")
 	}
 }
+
+func TestGoogleIOSRequiresExplicitClientAndSeparateAudience(t *testing.T) {
+	const web = "browser-test.apps.googleusercontent.com"
+	const native = "ios-test.apps.googleusercontent.com"
+	t.Setenv("AUTH_GOOGLE_WEB_CLIENT_ID", "")
+	t.Setenv("AUTH_GOOGLE_IOS_CLIENT_ID", native)
+	if len(googleClients(nil)) != 0 {
+		t.Fatal("turning Google off must disable all clients")
+	}
+	t.Setenv("AUTH_GOOGLE_WEB_CLIENT_ID", web)
+	for _, id := range []string{"", "invalid", ".apps.googleusercontent.com", web} {
+		t.Setenv("AUTH_GOOGLE_IOS_CLIENT_ID", id)
+		all := googleClients(nil)
+		if len(all) != 1 || all[""].id != web || all[""].purposePrefix != "" || all[""].cookie != googleCookie {
+			t.Fatal("old web contract must remain independent")
+		}
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_GOOGLE_IOS_CLIENT_ID", native)
+	all := googleClients(&oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}})
+	ios := all["ios"]
+	if len(all) != 2 || ios.id != native || ios.cookie == googleCookie || ios.purposePrefix == "" {
+		t.Fatal("missing iOS channel separation")
+	}
+	nonce := identity.RandomID()
+	for _, pair := range []struct {
+		aud, azp string
+		accepted bool
+	}{
+		{native, native, true}, {web, web, false}, {native, web, false}, {web, native, false},
+	} {
+		claims := jwt.MapClaims{
+			"iss": "https://accounts.google.com", "sub": "fixture", "azp": pair.azp, "aud": pair.aud,
+			"exp": time.Now().Add(time.Minute).Unix(), "email": "sample@example.test", "email_verified": true, "nonce": nonce,
+		}
+		value, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = verifiedGoogle(t.Context(), ios.verifier, ios.id, nonce, value)
+		if (err == nil) != pair.accepted {
+			t.Errorf("iOS unexpected audience acceptance %v", err)
+		}
+		if pair.accepted {
+			if _, _, err = verifiedGoogle(t.Context(), all[""].verifier, web, nonce, value); err == nil {
+				t.Error("native token must not authorize a browser session")
+			}
+			if _, _, err = verifiedGoogle(t.Context(), ios.verifier, ios.id, identity.RandomID(), value); err == nil {
+				t.Error("unmatched nonce")
+			}
+		}
+	}
+}

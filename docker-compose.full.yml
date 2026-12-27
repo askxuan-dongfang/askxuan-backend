@@ -93,6 +93,9 @@ services:
       args:
         SERVICE: services/platform/auth-service
         BINARY: auth
+    environment:
+      AUTH_GOOGLE_WEB_CLIENT_ID: ${AUTH_GOOGLE_WEB_CLIENT_ID:-}
+      AUTH_GOOGLE_IOS_CLIENT_ID: ${AUTH_GOOGLE_IOS_CLIENT_ID:-}
     ports:
       - "127.0.0.1:8081:8081"
     volumes:
