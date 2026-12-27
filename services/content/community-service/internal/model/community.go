@@ -177,12 +177,20 @@ func (m *communityModel) findAnyPost(ctx context.Context, postNo string) (*types
 }
 
 func (m *communityModel) findAssets(ctx context.Context, postNo string) ([]types.Asset, error) {
-	var assets []types.Asset
-	err := m.conn.QueryRowsCtx(ctx, &assets, "SELECT id,media_id,asset_type,sort FROM post_asset WHERE post_no=? ORDER BY sort,id", postNo)
-	if assets == nil {
-		assets = []types.Asset{}
+	var rows []struct {
+		Id        int64  `db:"id"`
+		MediaId   int64  `db:"media_id"`
+		AssetType string `db:"asset_type"`
+		Sort      int    `db:"sort"`
 	}
-	return assets, err
+	if err := m.conn.QueryRowsCtx(ctx, &rows, "SELECT id,media_id,asset_type,sort FROM post_asset WHERE post_no=? ORDER BY sort,id", postNo); err != nil {
+		return nil, err
+	}
+	assets := make([]types.Asset, len(rows))
+	for i, row := range rows {
+		assets[i] = types.Asset{Id: row.Id, MediaId: row.MediaId, AssetType: row.AssetType, Sort: row.Sort}
+	}
+	return assets, nil
 }
 
 func (m *communityModel) CreatePost(ctx context.Context, req *types.PostWriteReq) (*types.Post, error) {

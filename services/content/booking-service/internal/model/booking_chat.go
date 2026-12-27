@@ -60,7 +60,7 @@ func NewBookingChatModel(conn sqlx.SqlConn) BookingChatModel {
 	return &defaultBookingChatModel{conn: conn}
 }
 
-const bookingChatSelect = `id,booking_id,source_type,client_message_id,openim_server_msg_id,sender_type,sender_id,receiver_id,content,kind,attachment_json,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') create_time`
+const bookingChatSelect = `id,booking_id,source_type,client_message_id,openim_server_msg_id,sender_type,sender_id,receiver_id,content,kind,COALESCE(attachment_json,'{}') AS attachment_json,status,DATE_FORMAT(create_time,'%Y-%m-%d %H:%i:%s') create_time`
 
 func (m *defaultBookingChatModel) Insert(ctx context.Context, data *BookingChatMessage, notifyStatus string) (*BookingChatMessage, bool, error) {
 	if data.Kind == "" {

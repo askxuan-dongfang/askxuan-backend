@@ -3,9 +3,14 @@ package model
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math/rand/v2"
+	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -119,22 +124,56 @@ type sqlExecutor interface {
 	ExecCtx(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
 }
 
+// Ordinary order numbers retain O + local YYYYMMDD + six decimal digits.
+// A step ending in 1 is coprime to 1,000,000, so a process visits every
+// suffix before repeating. Vary the start and step across service instances.
+const orderNumberSpace = 1_000_000
+
+var (
+	orderNumberStart  = rand.Uint64N(orderNumberSpace)
+	orderNumberStep   = 10*rand.Uint64N(orderNumberSpace/10) + 1
+	orderNumberOffset atomic.Uint64
+)
+
+func nextShopOrderNumber(now time.Time) string {
+	suffix := (orderNumberStart + orderNumberOffset.Add(orderNumberStep)) % orderNumberSpace
+	return fmt.Sprintf("O%s%06d", now.Format("20060102"), suffix)
+}
+
+func duplicateOrderNumber(err error) bool {
+	var cause *mysql.MySQLError
+	return errors.As(err, &cause) && cause.Number == 1062 &&
+		(strings.HasSuffix(cause.Message, "'shop_order.uk_order_no'") || strings.HasSuffix(cause.Message, "'uk_order_no'"))
+}
+
 func (m *defaultShopOrderModel) insert(ctx context.Context, executor sqlExecutor, data *ShopOrder) (*ShopOrder, error) {
-	if data.OrderNo == "" {
-		data.OrderNo = "O" + time.Now().Format("20060102") + fmt.Sprintf("%06d", time.Now().UnixNano()%1000000)
-	}
 	if data.Status == "" {
 		data.Status = OrderStatusPendingPayment
 	}
-	now := time.Now().Format("2006-01-02 15:04:05")
-	data.CreateTime = now
-	data.UpdateTime = now
+	now := time.Now()
+	data.CreateTime = now.Format("2006-01-02 15:04:05")
+	data.UpdateTime = data.CreateTime
 
 	// Match the 15-minute payment window already used for temple bookings.
 	query := fmt.Sprintf(`INSERT INTO %s (order_no, request_id, user_id, total_amount, pay_amount, freight_amount, status, address_id, note, payment_expire_time, create_time, update_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, IF(?='pending_payment',DATE_ADD(NOW(),INTERVAL 15 MINUTE),NULL), ?, ?)`, shopOrderTable)
-	result, err := executor.ExecCtx(ctx, query, data.OrderNo, data.RequestId, data.UserId, data.TotalAmount, data.PayAmount, data.FreightAmount, data.Status, data.AddressId, data.Note, data.Status, data.CreateTime, data.UpdateTime)
-	if err != nil {
-		return nil, err
+	// The unique index arbitrates collisions with prior runs and other
+	// instances. Never regenerate explicit numbers or retry uk_request_id.
+	const maxAttempts = 8
+	var result sql.Result
+	for attempt := 1; ; attempt++ {
+		number := data.OrderNo
+		if number == "" {
+			number = nextShopOrderNumber(now)
+		}
+		var err error
+		result, err = executor.ExecCtx(ctx, query, number, data.RequestId, data.UserId, data.TotalAmount, data.PayAmount, data.FreightAmount, data.Status, data.AddressId, data.Note, data.Status, data.CreateTime, data.UpdateTime)
+		if err == nil {
+			data.OrderNo = number
+			break
+		}
+		if data.OrderNo != "" || attempt >= maxAttempts || !duplicateOrderNumber(err) {
+			return nil, err
+		}
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
