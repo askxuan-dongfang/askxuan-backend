@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/askxuan/common"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
@@ -30,6 +31,7 @@ type PricedOrderItemInput struct {
 }
 
 type PricedOrderInput struct {
+	simulatedReward     *common.SimulatedDesignReward
 	RewardPublicationId int64
 	RewardDesignId      int64
 	UserId              string
@@ -77,14 +79,15 @@ func (e *OrderMaterialUnavailableError) Error() string {
 func (e *OrderMaterialUnavailableError) Unwrap() error { return ErrOrderMaterialUnavailable }
 
 type pricingSnapshot struct {
-	Consecration        *Consecration   `json:"consecration,omitempty"`
-	OriginalMaterialFee float64         `json:"originalMaterialFee"`
-	MaterialFee         float64         `json:"materialFee"`
-	BlessFee            float64         `json:"blessFee"`
-	TotalFee            float64         `json:"totalFee"`
-	PriceChanged        bool            `json:"priceChanged"`
-	CreatorShareRate    float64         `json:"creatorShareRate"`
-	Items               []*DiyOrderItem `json:"items"`
+	SimulatedReward     *common.SimulatedDesignReward `json:"simulatedReward,omitempty"`
+	Consecration        *Consecration                 `json:"consecration,omitempty"`
+	OriginalMaterialFee float64                       `json:"originalMaterialFee"`
+	MaterialFee         float64                       `json:"materialFee"`
+	BlessFee            float64                       `json:"blessFee"`
+	TotalFee            float64                       `json:"totalFee"`
+	PriceChanged        bool                          `json:"priceChanged"`
+	CreatorShareRate    float64                       `json:"creatorShareRate"`
+	Items               []*DiyOrderItem               `json:"items"`
 }
 
 func CreatePricedOrder(ctx context.Context, conn sqlx.SqlConn, orderModel DiyOrderModel, itemModel DiyOrderItemModel, in PricedOrderInput) (result *PricedOrderResult, err error) {
@@ -145,7 +148,23 @@ func CreatePricedOrderInSession(ctx context.Context, session sqlx.Session, order
 	if marshalErr != nil {
 		return nil, marshalErr
 	}
+	// Price and policy come from this checkout. Never accept the creator or
+	// estimated reward from a customer-supplied design document.
+	var policy RewardPolicy
+	if sim := in.simulatedReward; sim != nil {
+		var err error
+		policy, err = ReadRewardPolicy(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		sim.BaseCents = int64(math.Round(materialFee * 100))
+		sim.AmountCents = RewardAmount(sim.BaseCents, policy.RateBps, policy.Cap)
+		if !policy.Enabled || policy.Kind != "cash" || sim.AmountCents == 0 {
+			in.simulatedReward = nil
+		}
+	}
 	priceSnapshot, marshalErr := json.Marshal(pricingSnapshot{
+		SimulatedReward:     in.simulatedReward,
 		Consecration:        consecration,
 		OriginalMaterialFee: originalMaterialFee,
 		MaterialFee:         materialFee,
@@ -188,7 +207,7 @@ func CreatePricedOrderInSession(ctx context.Context, session sqlx.Session, order
 			return nil, insertErr
 		}
 	}
-	if err := SnapshotReward(ctx, session, order); err != nil {
+	if err := snapshotReward(ctx, session, order, policy); err != nil {
 		return nil, err
 	}
 	return &PricedOrderResult{Order: order, Items: items}, nil

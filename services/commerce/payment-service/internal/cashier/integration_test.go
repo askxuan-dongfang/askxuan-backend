@@ -24,7 +24,12 @@ func TestCashWalletMySQL(t *testing.T) {
 	logx.Disable()
 	ctx := context.Background()
 	db := sqlx.NewMysql(dsn)
+	rewardsDDL, err := os.ReadFile("../../../../../scripts/db/20261229_demo_purchase_rewards.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	ddl := []string{
+		string(rewardsDDL),
 		`CREATE TABLE demo_wallet_ledger(user_id VARCHAR(64),event_key VARCHAR(128),reference_no VARCHAR(64),kind VARCHAR(24),available_delta BIGINT)`,
 		`CREATE DATABASE askxuan_order`, `CREATE DATABASE askxuan_diy`, `CREATE DATABASE askxuan_booking`, `CREATE DATABASE askxuan_ai`, `CREATE DATABASE askxuan_temple`, `CREATE DATABASE askxuan_master`,
 		`CREATE TABLE askxuan_temple.temple(code VARCHAR(32) PRIMARY KEY,auth_status VARCHAR(24),platform_status VARCHAR(16),shelf_status VARCHAR(16))`,
@@ -177,6 +182,7 @@ func TestCashWalletMySQL(t *testing.T) {
 	}
 	t.Run("garden payments", func(t *testing.T) { checkGardenPayments(t, db) })
 	t.Run("Stripe direct payments", func(t *testing.T) { testStripeMySQL(t, db) })
+	t.Run("separate simulation history and reversals", func(t *testing.T) { testSimulationLedger(t, db) })
 	t.Run("garden shared rights and checkout", func(t *testing.T) { checkGardenExhibition(t, db) })
 	t.Run("garden admin catalog and refund", func(t *testing.T) { checkAdminGarden(t, db) })
 }

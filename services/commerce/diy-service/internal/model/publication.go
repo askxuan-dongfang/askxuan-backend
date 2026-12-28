@@ -597,6 +597,20 @@ func ChangePublicationStatus(ctx context.Context, db sqlx.SqlConn, id, revision 
 	return result, err
 }
 
+// A confirmed demo design may be used for simulation, but never confers
+// monetary attribution. Old versions still require a currently public design.
+func orderPublication(ctx context.Context, tx sqlx.Session, id int64) (*DesignPublication, bool, error) {
+	p, err := FindAttributionPublication(ctx, tx, id, true)
+	if !errors.Is(err, sqlx.ErrNotFound) {
+		return p, err == nil, err
+	}
+	p, err = findPublication(ctx, tx, id, true, attributionPublicationJoin, true)
+	if errors.Is(err, sqlx.ErrNotFound) {
+		return nil, false, nil
+	}
+	return p, false, err
+}
+
 // Lock the draft or public snapshot before pricing. In particular a stale UI
 // cannot order/attribute a different revision after another device saves it.
 func validateOrderDesign(ctx context.Context, tx sqlx.Session, in *PricedOrderInput) error {
@@ -605,6 +619,7 @@ func validateOrderDesign(ctx context.Context, tx sqlx.Session, in *PricedOrderIn
 		return err
 	}
 	var publication *DesignPublication
+	var monetary bool
 	if in.Source == "design_square" {
 		if current.PublicationId != in.Design.PublicationId || current.Status != DesignStatusPublic {
 			return ErrPublicationUnavailable
@@ -619,8 +634,12 @@ func validateOrderDesign(ctx context.Context, tx sqlx.Session, in *PricedOrderIn
 		}
 		in.Design = published
 		publication, err = FindAttributionPublication(ctx, tx, p.Id, true)
-		if err != nil && !errors.Is(err, sqlx.ErrNotFound) {
+		if errors.Is(err, sqlx.ErrNotFound) {
+			publication = p // already checked the currently displayed version above
+		} else if err != nil {
 			return err
+		} else {
+			monetary = true
 		}
 	} else {
 		if current.UserId != in.UserId || current.Revision != in.Design.Revision {
@@ -628,12 +647,10 @@ func validateOrderDesign(ctx context.Context, tx sqlx.Session, in *PricedOrderIn
 		}
 		in.Design = &current
 		if current.SourcePublicationId > 0 {
-			p, err := FindAttributionPublication(ctx, tx, current.SourcePublicationId, true)
-			if err != nil && !errors.Is(err, sqlx.ErrNotFound) {
+			var err error
+			publication, monetary, err = orderPublication(ctx, tx, current.SourcePublicationId)
+			if err != nil {
 				return err
-			}
-			if err == nil {
-				publication = p
 			}
 		}
 	}
@@ -643,28 +660,33 @@ func validateOrderDesign(ctx context.Context, tx sqlx.Session, in *PricedOrderIn
 	}
 	in.CreatorId = ""
 	in.RewardPublicationId, in.RewardDesignId = 0, 0
+	in.simulatedReward = nil
 	// Copies that change style are new work. Their historical origin can stay
 	// on the draft, but this checkout must not earn for the old style.
-	if publication != nil {
-		hash, err := CompositionFingerprint(in.Design.DesignData)
-		if err == nil && hash == publication.CompositionHash && publication.RewardCreatorId != in.UserId {
-			root := publication
-			if publication.RewardPublicationId > 0 {
-				var rootErr error
-				root, rootErr = FindAttributionPublication(ctx, tx, publication.RewardPublicationId, true)
-				if rootErr != nil && !errors.Is(rootErr, sqlx.ErrNotFound) {
-					return rootErr
-				}
-				if rootErr != nil {
-					return nil
-				}
-			}
-			if root.RewardCreatorId != "" && root.RewardCreatorId == publication.RewardCreatorId && root.CompositionHash == hash {
-				in.CreatorId = root.RewardCreatorId
-				in.RewardPublicationId = root.Id
-				in.RewardDesignId = root.DesignId
-			}
+	if publication == nil || publication.RewardCreatorId == "" || publication.RewardCreatorId == in.UserId {
+		return nil
+	}
+	hash, err := CompositionFingerprint(in.Design.DesignData)
+	if err != nil || hash != publication.CompositionHash {
+		return nil
+	}
+	root := publication
+	if publication.RewardPublicationId > 0 {
+		var realOrigin bool
+		root, realOrigin, err = orderPublication(ctx, tx, publication.RewardPublicationId)
+		if err != nil {
+			return err
 		}
+		monetary = monetary && realOrigin
+	}
+	if root == nil || root.RewardCreatorId != publication.RewardCreatorId || root.CompositionHash != hash {
+		return nil
+	}
+	in.simulatedReward = &common.SimulatedDesignReward{CreatorID: root.RewardCreatorId, DesignID: root.DesignId, PublicationID: root.Id}
+	if monetary {
+		in.CreatorId = root.RewardCreatorId
+		in.RewardPublicationId = root.Id
+		in.RewardDesignId = root.DesignId
 	}
 	return nil
 }

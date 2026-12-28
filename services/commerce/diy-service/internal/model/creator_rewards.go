@@ -77,6 +77,13 @@ func SnapshotReward(ctx context.Context, tx sqlx.Session, o *DiyOrder) error {
 	if e != nil {
 		return e
 	}
+	return snapshotReward(ctx, tx, o, p)
+}
+
+func snapshotReward(ctx context.Context, tx sqlx.Session, o *DiyOrder, p RewardPolicy) error {
+	if o.CreatorId == "" || o.CreatorId == o.UserId {
+		return nil
+	}
 	if !p.Enabled {
 		return nil
 	}
@@ -89,7 +96,7 @@ func SnapshotReward(ctx context.Context, tx sqlx.Session, o *DiyOrder) error {
 	if amount <= 0 && p.Kind != "coupon" {
 		return nil
 	}
-	_, e = tx.ExecCtx(ctx, `INSERT INTO creator_reward(order_id,order_no,design_id,creator_id,kind,rate_bps,cap_cents,wait_days,coupon_id,policy_revision,base_cents,amount_cents,source_publication_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.Id, o.OrderNo, designID, o.CreatorId, p.Kind, p.RateBps, p.Cap, p.WaitDays, p.CouponID, p.Revision, base, amount, publicationID)
+	_, e := tx.ExecCtx(ctx, `INSERT INTO creator_reward(order_id,order_no,design_id,creator_id,kind,rate_bps,cap_cents,wait_days,coupon_id,policy_revision,base_cents,amount_cents,source_publication_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.Id, o.OrderNo, designID, o.CreatorId, p.Kind, p.RateBps, p.Cap, p.WaitDays, p.CouponID, p.Revision, base, amount, publicationID)
 	return e
 }
 
@@ -456,7 +463,12 @@ const paidRewardOrder = `EXISTS(SELECT 1 FROM diy_order o WHERE o.id=r.order_id
  AND NOT EXISTS(SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment rp ON rp.id=f.payment_id
  WHERE rp.order_no=o.order_no AND rp.order_type='diy_order' AND f.status IN ('pending','processing','success')))`
 
-const visibleReward = `(r.status NOT IN ('pending','settled') OR ` + paidRewardOrder + `)`
+// A mock purchase of a real publication can leave an excluded checkout
+// snapshot for operations. Its customer-visible entry belongs only in simulation.
+const visibleReward = `((r.status NOT IN ('pending','settled') AND NOT EXISTS (
+ SELECT 1 FROM askxuan_payment.payment sp WHERE sp.order_type='diy_order' AND sp.order_no=r.order_no
+ AND sp.channel IN ('mock','demo_balance') AND sp.status IN ('success','refunded','refunding')))
+ OR ` + paidRewardOrder + `)`
 
 func DesignRewards(ctx context.Context, db sqlx.Session, creator string, designID int64) ([]DesignRewardGroup, error) {
 	rows := []DesignRewardGroup{}
