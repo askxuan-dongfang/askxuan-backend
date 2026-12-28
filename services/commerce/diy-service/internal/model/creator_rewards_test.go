@@ -57,6 +57,16 @@ func TestCreatorRewardsMySQL(t *testing.T) {
 	}
 	exec("CREATE TABLE IF NOT EXISTS askxuan_payment.growth_quote(quote_id CHAR(32) PRIMARY KEY,order_type VARCHAR(32),order_no VARCHAR(64),status VARCHAR(24),goods_net_cents BIGINT,created_at BIGINT)")
 	exec("DELETE FROM askxuan_payment.growth_quote")
+	exec("CREATE TABLE IF NOT EXISTS askxuan_payment.stripe_checkout(payment_id BIGINT PRIMARY KEY,live_mode TINYINT,session_id VARCHAR(255),gross_cents BIGINT,dispute_status VARCHAR(48))")
+	for name, definition := range map[string]string{"amount": "DECIMAL(12,2) DEFAULT 100", "trade_no": "VARCHAR(64) DEFAULT ''"} {
+		var fields int
+		if err := db.QueryRowCtx(ctx, &fields, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='askxuan_payment' AND table_name='payment' AND column_name=?", name); err != nil {
+			t.Fatal(err)
+		}
+		if fields == 0 {
+			exec("ALTER TABLE askxuan_payment.payment ADD COLUMN " + name + " " + definition)
+		}
+	}
 	for _, table := range []string{"creator_cash_ledger", "creator_cash_account", "creator_withdrawal", "creator_reward_audit", "creator_reward_delivery", "creator_reward", "diy_order", "askxuan_payment.refund", "askxuan_payment.payment", "askxuan_payment.wallet_ledger", "askxuan_payment.wallet_account", "askxuan_marketing.coupon_record", "askxuan_marketing.coupon"} {
 		exec("DELETE FROM " + table)
 	}
@@ -65,7 +75,7 @@ func TestCreatorRewardsMySQL(t *testing.T) {
 		t.Helper()
 		no := fmt.Sprintf("TEST%d", id)
 		exec("INSERT INTO diy_order VALUES(?,?,?,'completed','success',DATE_SUB(NOW(),INTERVAL ? DAY))", id, no, "buyer", days)
-		exec("INSERT INTO askxuan_payment.payment VALUES(?,?,'diy_order','buyer','success',?)", id, no, channel)
+		exec("INSERT INTO askxuan_payment.payment(id,order_no,order_type,user_id,status,channel) VALUES(?,?,'diy_order','buyer','success',?)", id, no, channel)
 		exec("UPDATE creator_reward_policy SET kind=?", kind)
 		e := db.TransactCtx(ctx, func(ctx context.Context, tx sqlx.Session) error {
 			return SnapshotReward(ctx, tx, &DiyOrder{Id: id, OrderNo: no, DesignId: 9, UserId: "buyer", CreatorId: "artist", MaterialFee: 100, DesignSnapshot: `{"rewardPublicationId":1,"rewardDesignId":9}`})

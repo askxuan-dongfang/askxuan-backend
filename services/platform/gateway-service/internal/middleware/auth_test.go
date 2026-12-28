@@ -41,11 +41,15 @@ func TestBoardAnalyticsGuestBoundary(t *testing.T) {
 	}
 }
 
-func TestMarketingActivityGuestReadBoundary(t *testing.T) {
+func TestRewardsAndMarketingGuestReadBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		public       bool
 	}{
+		{http.MethodGet, "/api/v1/payments/diy-benefits?materials=1,2", true},
+		{http.MethodPost, "/api/v1/payments/diy-benefits", false},
+		{http.MethodGet, "/api/v1/payments/diy-benefits/private", false},
+		{http.MethodGet, "/api/v1/diy/creator-wallet", false},
 		{http.MethodGet, "/api/v1/marketing/activities", true},
 		{http.MethodGet, "/api/v1/marketing/activities/1", true},
 		{http.MethodPost, "/api/v1/marketing/activities", false},

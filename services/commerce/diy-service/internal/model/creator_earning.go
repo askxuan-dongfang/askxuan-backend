@@ -45,6 +45,10 @@ func (m *creatorEarningModel) RecordPaymentSuccess(ctx context.Context, orderNo,
 		if order.Source != "design_square" || order.DesignId == 0 || order.CreatorId == "" {
 			return nil
 		}
+		// Attributed publications use creator_reward, not the old share-rate ledger.
+		if publicationID, designID := publicationSnapshotForReward(order.DesignSnapshot); publicationID > 0 && designID > 0 {
+			return nil
+		}
 		earningAmount := roundMoney(order.MaterialFee * order.CreatorShareRate)
 		_, err := session.ExecCtx(ctx, `INSERT IGNORE INTO diy_creator_earning(earning_no,order_id,order_no,design_id,creator_id,payment_no,base_amount,share_rate,earning_amount,status) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			earningNo(order.Id), order.Id, order.OrderNo, order.DesignId, order.CreatorId, paymentNo, order.MaterialFee, order.CreatorShareRate, earningAmount, CreatorEarningStatusPending)

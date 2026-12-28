@@ -12,6 +12,7 @@ import (
 
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 func cashError(w http.ResponseWriter, e error) {
@@ -22,6 +23,30 @@ func cashError(w http.ResponseWriter, e error) {
 	common.JsonError(w, e)
 }
 func registerCashier(server *rest.Server, s *svc.ServiceContext) {
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/api/v1/payments/diy-benefits", Handler: func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var ids []int64
+		if raw := r.URL.Query().Get("materials"); raw != "" {
+			if len(raw) > 1220 {
+				common.JsonError(w, common.ErrParam)
+				return
+			}
+			for _, part := range strings.Split(raw, ",") {
+				id, err := strconv.ParseInt(part, 10, 64)
+				if err != nil || id < 1 || len(ids) >= 61 {
+					common.JsonError(w, common.ErrParam)
+					return
+				}
+				ids = append(ids, id)
+			}
+		}
+		info, err := s.Cashier.DIYBenefits(r.Context(), ids)
+		if err != nil {
+			cashError(w, err)
+			return
+		}
+		common.Ok(w, info)
+	}})
 	auth := &middleware.AuthConfig{Secret: s.Config.Auth.AccessSecret}
 	role := &middleware.AdminAuthConfig{AllowedRoles: []string{"customer"}}
 	add := func(method, path string, fn http.HandlerFunc) {

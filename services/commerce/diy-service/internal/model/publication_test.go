@@ -255,6 +255,85 @@ func TestPublicationMySQL(t *testing.T) {
 		}
 		return res.Order
 	}
+	t.Run("live DIY purchase, confirmation, paid copy and reversal", func(t *testing.T) {
+		d := newDesign("990931")
+		first := ownOrder(d, DiyStatusPendingReview, "success", "stripe")
+		card := func(o *DiyOrder, live bool) {
+			exec("UPDATE askxuan_payment.payment SET trade_no=CONCAT('pi_',payment_no) WHERE order_no=?", o.OrderNo)
+			exec("INSERT INTO askxuan_payment.stripe_checkout(payment_id,live_mode,session_id,gross_cents,deadline) SELECT id,?,CONCAT('cs_',payment_no),ROUND(amount*100),NOW() FROM askxuan_payment.payment WHERE order_no=?", live, o.OrderNo)
+		}
+		checkReason(d, "payment_required")
+		card(first, false)
+		checkReason(d, "payment_required")
+		exec("UPDATE askxuan_payment.stripe_checkout SET live_mode=1 WHERE session_id=?", "cs_"+first.OrderNo)
+		checkReason(d, "confirmation_required")
+		exec("UPDATE diy_order SET status='in_making' WHERE id=?", first.Id)
+		checkReason(d, "ready")
+		pub := publish(d)
+		if o := checkout(pub, d.UserId, "design_square"); o.CreatorId != "" {
+			t.Fatal("self purchase credited")
+		}
+		copy := copyOf(pub, "990932")
+		o := checkout(copy, copy.UserId, "custom")
+		if o.CreatorId != d.UserId {
+			t.Fatal("unmodified copy lost its original creator")
+		}
+		var id int64
+		if e := db.QueryRowCtx(ctx, &id, "SELECT id FROM creator_reward WHERE order_id=?", o.Id); e != nil {
+			t.Fatal(e)
+		}
+		check := func(want int64) {
+			t.Helper()
+			got, e := PendingCreatorCash(ctx, appDB, d.UserId)
+			if e != nil || got != want {
+				t.Fatalf("pending=%d want=%d err=%v", got, want, e)
+			}
+		}
+		run := func() {
+			t.Helper()
+			if e := processReward(ctx, appDB, id); e != nil {
+				t.Fatal(e)
+			}
+		}
+		check(0)
+		checkHistory := func(want int64) {
+			t.Helper()
+			rows, total, e := CreatorRewardHistory(ctx, appDB, d.UserId, false, 0)
+			if e != nil || total != want || int64(len(rows)) != want {
+				t.Fatalf("rows=%d total=%d want=%d err=%v", len(rows), total, want, e)
+			}
+			groups, e := DesignRewards(ctx, appDB, d.UserId, d.Id)
+			if e != nil || int64(len(groups)) != want {
+				t.Fatal(groups, e)
+			}
+		}
+		checkHistory(0)
+		exec("INSERT INTO askxuan_payment.payment(payment_no,user_id,order_type,order_no,amount,channel,status) VALUES(?,?,'diy_order',?,20,'stripe','success')", o.OrderNo, o.UserId, o.OrderNo)
+		card(o, true)
+		exec("UPDATE askxuan_payment.payment SET amount=16.80 WHERE order_no=?", o.OrderNo)
+		exec("UPDATE diy_order SET status='completed',payment_status='success',update_time=NOW() WHERE id=?", o.Id)
+		checkHistory(0)
+		run()
+		check(84)
+		checkHistory(1)
+		exec("UPDATE diy_order SET update_time=DATE_SUB(NOW(),INTERVAL 8 DAY) WHERE id=?", o.Id)
+		run()
+		run()
+		check(0)
+		balance := func(want int64) {
+			t.Helper()
+			var got int64
+			if e := db.QueryRowCtx(ctx, &got, "SELECT available_cents FROM creator_cash_account WHERE user_id=?", d.UserId); e != nil || got != want {
+				t.Fatalf("balance=%d want=%d err=%v", got, want, e)
+			}
+		}
+		balance(84)
+		checkHistory(1)
+		exec("INSERT INTO askxuan_payment.refund(refund_no,payment_id,amount,status) SELECT ?,id,16.80,'success' FROM askxuan_payment.payment WHERE order_no=?", nonce+"reverse", o.OrderNo)
+		run()
+		run()
+		balance(0)
+	})
 	t.Run("plaza metadata filters and versioned tags", func(t *testing.T) {
 		plazaDSN := os.Getenv("DIY_PLAZA_APP_TEST_DSN")
 		plazaConfig, err := mysql.ParseDSN(plazaDSN)

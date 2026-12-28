@@ -9,12 +9,14 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
 
+const CentsPerPoint int64 = 10000
+
 // Earned uses integer cents: each payment earns floor(actual yuan / 100).
 func Earned(cents int64) int64 {
 	if cents <= 0 {
 		return 0
 	}
-	return cents / 10000
+	return cents / CentsPerPoint
 }
 
 // Change requires an existing SQL transaction. Lock accounts before changing balances.

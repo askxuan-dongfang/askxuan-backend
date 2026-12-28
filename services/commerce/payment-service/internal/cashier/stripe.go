@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +63,11 @@ func (c *Stripe) eligible(ctx context.Context, q sqlx.Session, r OrderRequest) (
 	case "diy_order":
 		ids = c.MaterialIDs
 		query = `SELECT i.material_id FROM askxuan_diy.diy_order o JOIN askxuan_diy.diy_order_item i ON o.id=i.order_id
-    WHERE o.order_no=? AND o.address_id>0 AND o.source='custom' AND o.creator_id='' AND o.creator_share_rate=0 AND o.bless_fee=0 AND o.material_fee=o.total_fee
+    WHERE o.order_no=? AND o.address_id>0 AND o.bless_fee=0 AND o.material_fee=o.total_fee
+    AND ((o.source='custom' AND o.creator_id='' AND o.creator_share_rate=0)
+      OR (o.source IN ('custom','design_square') AND o.creator_id<>'' AND o.creator_id<>o.user_id
+        AND JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(o.design_snapshot),o.design_snapshot,'{}'),'$.rewardPublicationId'))='INTEGER' AND JSON_EXTRACT(IF(JSON_VALID(o.design_snapshot),o.design_snapshot,'{}'),'$.rewardPublicationId') > 0
+        AND JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(o.design_snapshot),o.design_snapshot,'{}'),'$.rewardDesignId'))='INTEGER' AND JSON_EXTRACT(IF(JSON_VALID(o.design_snapshot),o.design_snapshot,'{}'),'$.rewardDesignId') > 0))
     AND JSON_TYPE(IF(JSON_VALID(o.pricing_snapshot),o.pricing_snapshot,'null'))='OBJECT'
     AND JSON_EXTRACT(IF(JSON_VALID(o.pricing_snapshot),o.pricing_snapshot,'null'),'$.consecration') IS NULL`
 	default:
@@ -77,12 +80,7 @@ func (c *Stripe) eligible(ctx context.Context, q sqlx.Session, r OrderRequest) (
 	if err := q.QueryRowsCtx(ctx, &items, query, r.OrderNo); err != nil {
 		return false, err
 	}
-	for _, id := range items {
-		if id <= 0 || !slices.Contains(ids, id) {
-			return false, nil
-		}
-	}
-	return len(items) > 0, nil
+	return approvedMaterials(items, ids), nil
 }
 
 type cardPayment struct {
@@ -231,6 +229,14 @@ func (s *Store) CheckoutStatus(ctx context.Context, user, no string, cancel bool
 	if err == nil && p.Kind == "garden_order" {
 		result.GardenOrderNo = p.Order
 	}
+	if err == nil && p.Kind == "diy_order" && p.Live && result.Status == "success" {
+		// The return page shows the actual award, even if the rule changes later.
+		var earned int64
+		err = s.DB.QueryRowCtx(ctx, &earned, "SELECT COALESCE(SUM(awarded-reversed),0) FROM points_payment_award WHERE payment_id=? AND user_id=?", p.ID, user)
+		if err == nil {
+			result.DIY = &DIYReceipt{AmountCents: p.Cents, Points: earned}
+		}
+	}
 	return result, err
 }
 
@@ -348,7 +354,7 @@ func (s *Store) applyCard(ctx context.Context, p cardPayment, paid *stripe.Check
 		} else if p.Quote != "" {
 			return balance.ErrConflict
 		}
-		if p.Kind != "garden_order" {
+		if p.Kind != "garden_order" && (p.Kind != "diy_order" || row.Live) {
 			if err := points.Award(ctx, tx, p.ID); err != nil {
 				return err
 			}

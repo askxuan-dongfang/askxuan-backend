@@ -60,12 +60,20 @@ const publicationOrderValid = `o.payment_status='success'
  AND o.status IN ('in_making','awaiting_blessing','blessing_in_progress','blessing_completed','awaiting_shipment','shipped','completed')
  AND NOT EXISTS(SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment rp ON rp.id=f.payment_id WHERE rp.order_no=o.order_no AND rp.order_type='diy_order' AND f.status IN ('pending','processing','success'))`
 
-const publicationValid = publicationOrderValid + `
- AND EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=o.order_no AND pay.order_type='diy_order' AND pay.user_id=o.user_id AND pay.status='success' AND pay.channel IN ('wechat','alipay','balance','mock','demo_balance'))`
+// Payment owns the verified receipt. The live setting today cannot turn a test
+// receipt into a real one. Use the same rule for eligibility, attribution and payouts.
+const realReceipt = `(pay.channel IN ('wechat','alipay','balance') OR (
+ pay.channel='stripe' AND pay.amount>0 AND pay.trade_no<>''
+ AND EXISTS (SELECT 1 FROM askxuan_payment.stripe_checkout sc WHERE sc.payment_id=pay.id
+   AND sc.live_mode=1 AND sc.session_id<>'' AND sc.gross_cents>=ROUND(pay.amount*100)
+   AND sc.dispute_status IN ('','won'))))`
 
-// Approved demos may be shown, but reward attribution still requires real payment.
-const attributionPublicationValid = publicationOrderValid + `
- AND EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=o.order_no AND pay.order_type='diy_order' AND pay.user_id=o.user_id AND pay.status='success' AND pay.channel IN ('wechat','alipay','balance'))`
+// Approved simulations remain visible for demonstration, never for earning.
+const displayReceipt = `(` + realReceipt + ` OR pay.channel IN ('mock','demo_balance'))`
+const publicationPayment = `SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=o.order_no
+ AND pay.order_type='diy_order' AND pay.user_id=o.user_id AND pay.status='success' AND `
+const publicationValid = publicationOrderValid + " AND EXISTS(" + publicationPayment + displayReceipt + ")"
+const attributionPublicationValid = publicationOrderValid + " AND EXISTS(" + publicationPayment + realReceipt + ")"
 
 func FindPublication(ctx context.Context, db sqlx.Session, id int64, lock bool) (*DesignPublication, error) {
 	return findPublication(ctx, db, id, lock, publicationJoin, true)
@@ -112,9 +120,10 @@ func lockPublicationPayments(ctx context.Context, db sqlx.Session, orderID int64
 		Id      int64  `db:"id"`
 		User    string `db:"user_id"`
 		Channel string `db:"channel"`
+		Real    bool   `db:"real_payment"`
 		Status  string `db:"status"`
 	}
-	err = db.QueryRowsCtx(ctx, &payments, `SELECT id,user_id,channel,status FROM askxuan_payment.payment
+	err = db.QueryRowsCtx(ctx, &payments, `SELECT pay.id,pay.user_id,pay.channel,pay.status,`+realReceipt+` AS real_payment FROM askxuan_payment.payment pay
  WHERE order_type='diy_order' AND order_no=(SELECT order_no FROM askxuan_diy.diy_order WHERE id=?)
  ORDER BY id FOR SHARE`, orderID)
 	if err != nil {
@@ -122,7 +131,7 @@ func lockPublicationPayments(ctx context.Context, db sqlx.Session, orderID int64
 	}
 	for _, payment := range payments {
 		if payment.User == user && payment.Status == "success" &&
-			(payment.Channel == "wechat" || payment.Channel == "alipay" || payment.Channel == "balance" ||
+			(payment.Real ||
 				(allowDemo && (payment.Channel == "mock" || payment.Channel == "demo_balance"))) {
 			valid = true
 		}
@@ -424,10 +433,10 @@ func ReadPublicationEligibility(ctx context.Context, db sqlx.Session, d *DiyDesi
 		return eligibility("snapshot_unavailable"), nil, nil
 	}
 	query := `SELECT ` + diyOrderRows + `,
- EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=diy_order.order_no AND pay.order_type='diy_order' AND pay.user_id=diy_order.user_id AND pay.status='success' AND pay.channel IN ('wechat','alipay','balance','mock','demo_balance')) AS valid_payment,
+ EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=diy_order.order_no AND pay.order_type='diy_order' AND pay.user_id=diy_order.user_id AND pay.status='success' AND ` + displayReceipt + `) AS valid_payment,
  EXISTS(SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment rp ON rp.id=f.payment_id WHERE rp.order_no=diy_order.order_no AND rp.order_type='diy_order' AND f.status IN ('pending','processing','success')) AS has_refund
  FROM askxuan_diy.diy_order WHERE design_id=? AND user_id=?
- ORDER BY EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=diy_order.order_no AND pay.order_type='diy_order' AND pay.user_id=diy_order.user_id AND pay.status='success' AND pay.channel IN ('wechat','alipay','balance')) DESC,id DESC`
+ ORDER BY EXISTS(SELECT 1 FROM askxuan_payment.payment pay WHERE pay.order_no=diy_order.order_no AND pay.order_type='diy_order' AND pay.user_id=diy_order.user_id AND pay.status='success' AND ` + realReceipt + `) DESC,id DESC`
 	if lock {
 		query += " FOR UPDATE"
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/askxuan/payment-service/internal/balance"
 	"github.com/askxuan/payment-service/internal/growth"
 	"github.com/askxuan/payment-service/internal/model"
+	"github.com/askxuan/payment-service/internal/points"
 
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -32,21 +33,28 @@ type Store struct {
 	Stripe *Stripe
 }
 type Quote struct {
-	Pricing       *growth.PriceQuote `json:"pricing,omitempty"`
-	Payment       *model.Payment     `json:"payment,omitempty"`
-	Cents         int64              `json:"amountCents"`
-	StripeEnabled bool               `json:"stripeEnabled"`
-	MockEnabled   bool               `json:"mockEnabled"`
-	Experience    bool               `json:"experience"`
-	Pending       string             `json:"pendingPaymentNo,omitempty"`
+	PointsEveryCents int64              `json:"pointsEveryCents,omitempty"`
+	Pricing          *growth.PriceQuote `json:"pricing,omitempty"`
+	Payment          *model.Payment     `json:"payment,omitempty"`
+	Cents            int64              `json:"amountCents"`
+	StripeEnabled    bool               `json:"stripeEnabled"`
+	MockEnabled      bool               `json:"mockEnabled"`
+	Experience       bool               `json:"experience"`
+	Pending          string             `json:"pendingPaymentNo,omitempty"`
 }
+type DIYReceipt struct {
+	AmountCents int64 `json:"amountCents"`
+	Points      int64 `json:"points"`
+}
+
 type CheckoutResult struct {
-	GardenOrderNo string `json:"gardenOrderNo,omitempty"`
-	Id            int64  `json:"id"`
-	PaymentNo     string `json:"paymentNo"`
-	Status        string `json:"status"`
-	Channel       string `json:"channel"`
-	PayURL        string `json:"payUrl,omitempty"`
+	DIY           *DIYReceipt `json:"diy,omitempty"`
+	GardenOrderNo string      `json:"gardenOrderNo,omitempty"`
+	Id            int64       `json:"id"`
+	PaymentNo     string      `json:"paymentNo"`
+	Status        string      `json:"status"`
+	Channel       string      `json:"channel"`
+	PayURL        string      `json:"payUrl,omitempty"`
 }
 type querySession interface {
 	QueryRowCtx(context.Context, any, string, ...any) error
@@ -159,6 +167,9 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 		quote.StripeEnabled, e = s.Stripe.eligible(ctx, s.DB, r)
 		if e != nil {
 			return Quote{}, e
+		}
+		if r.OrderType == "diy_order" && s.Stripe.Live && quote.StripeEnabled {
+			quote.PointsEveryCents = points.CentsPerPoint
 		}
 		if r.OrderType == "shop_order" || r.OrderType == "diy_order" || r.OrderType == "garden_order" {
 			p, err := model.NewPaymentModel(s.DB).FindByIdempotencyKey(ctx, r.OrderType+":"+r.OrderNo)

@@ -118,40 +118,35 @@ func creatorWallet(s *svc.ServiceContext, admin bool) http.HandlerFunc {
 			common.JsonError(w, common.ErrParam)
 			return
 		}
-		where := " WHERE creator_id=?"
 		withdrawWhere := " WHERE user_id=?"
 		args := []interface{}{user}
 		if admin {
-			where = ""
 			withdrawWhere = ""
 			args = nil
 		}
 		ctx := r.Context()
 		var a model.CreatorAccount
-		var pending, total, withdrawTotal int64
+		var pending, withdrawTotal int64
 		if !admin {
 			if e := s.DB.QueryRowCtx(ctx, &a, "SELECT COALESCE(SUM(available_cents),0) available_cents,COALESCE(SUM(held_cents),0) held_cents,COALESCE(SUM(paid_cents),0) paid_cents FROM creator_cash_account WHERE user_id=?", user); e != nil {
 				rewardReply(w, nil, e)
 				return
 			}
-			if e := s.DB.QueryRowCtx(ctx, &pending, "SELECT COALESCE(SUM(r.amount_cents),0) FROM creator_reward r JOIN diy_order o ON o.id=r.order_id WHERE r.creator_id=? AND r.status='pending' AND r.kind='cash' AND o.payment_status='success' AND EXISTS(SELECT 1 FROM askxuan_payment.payment p WHERE p.order_no=o.order_no AND p.order_type='diy_order' AND p.status='success' AND p.channel IN ('wechat','alipay','balance'))", user); e != nil {
+			var e error
+			pending, e = model.PendingCreatorCash(ctx, s.DB, user)
+			if e != nil {
 				rewardReply(w, nil, e)
 				return
 			}
-		}
-		if e := s.DB.QueryRowCtx(ctx, &total, "SELECT COUNT(*) FROM creator_reward"+where, args...); e != nil {
-			rewardReply(w, nil, e)
-			return
 		}
 		if e := s.DB.QueryRowCtx(ctx, &withdrawTotal, "SELECT COUNT(*) FROM creator_withdrawal"+withdrawWhere, args...); e != nil {
 			rewardReply(w, nil, e)
 			return
 		}
 		// Kept local to model-facing queries; all pagination inputs are bound.
-		var rewards []model.CreatorReward
 		var withdrawals []model.CreatorWithdrawal
 		paged := append(append([]interface{}{}, args...), (page-1)*20)
-		e := s.DB.QueryRowsCtx(ctx, &rewards, "SELECT id,order_id,order_no,design_id,creator_id,kind,base_cents,amount_cents,status,reason,wait_days,coupon_id,DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s') created_at FROM creator_reward"+where+" ORDER BY id DESC LIMIT 20 OFFSET ?", paged...)
+		rewards, total, e := model.CreatorRewardHistory(ctx, s.DB, user, admin, (page-1)*20)
 		if e != nil {
 			rewardReply(w, nil, e)
 			return

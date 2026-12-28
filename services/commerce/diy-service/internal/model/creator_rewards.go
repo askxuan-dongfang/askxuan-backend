@@ -229,18 +229,42 @@ func processReward(ctx context.Context, db sqlx.SqlConn, id int64) error {
 		if r.Status != "pending" || o.Payment != "success" {
 			return nil
 		}
-		var valid int
-		if e := tx.QueryRowCtx(ctx, &valid, `SELECT COUNT(*) FROM askxuan_payment.payment WHERE order_no=? AND order_type='diy_order' AND user_id=? AND status='success' AND channel IN ('wechat','alipay','balance')`, r.OrderNo, o.User); e != nil {
+		var pendingRefund int
+		if e := tx.QueryRowCtx(ctx, &pendingRefund, "SELECT COUNT(*) FROM askxuan_payment.refund f JOIN askxuan_payment.payment p ON p.id=f.payment_id WHERE p.order_no=? AND p.order_type='diy_order' AND f.status IN ('pending','processing')", r.OrderNo); e != nil {
 			return e
 		}
-		if valid == 0 || r.Creator == o.User {
-			_, e := tx.ExecCtx(ctx, "UPDATE creator_reward SET status='excluded',reason='模拟支付或本人购买不参与现金及权益奖励' WHERE id=?", id)
+		if pendingRefund > 0 {
+			return nil
+		}
+		var receipt struct {
+			Count     int   `db:"receipts"`
+			CardCents int64 `db:"card_cents"`
+		}
+		if e := tx.QueryRowCtx(ctx, &receipt, `SELECT COUNT(*) AS receipts,
+          COALESCE(MAX(IF(pay.channel='stripe', CAST(ROUND(pay.amount*100) AS SIGNED),0)),0) AS card_cents
+          FROM askxuan_payment.payment pay WHERE pay.order_no=? AND pay.order_type='diy_order'
+          AND pay.user_id=? AND pay.status='success' AND `+realReceipt, r.OrderNo, o.User); e != nil {
+			return e
+		}
+		if receipt.Count != 1 || r.Creator == o.User {
+			_, e := tx.ExecCtx(ctx, "UPDATE creator_reward SET status='excluded',reason='未核实有效实付或本人购买，不参与创作奖励' WHERE id=?", id)
 			return e
 		}
 		// The immutable checkout separates net material payment from platform
 		// subsidy. Historical orders without a quote retain their original base.
 		var materialNet int64
 		netErr := tx.QueryRowCtx(ctx, &materialNet, "SELECT goods_net_cents FROM askxuan_payment.growth_quote WHERE order_type='diy_order' AND order_no=? AND status='paid' ORDER BY created_at DESC LIMIT 1", r.OrderNo)
+		// Eligible card orders contain only materials. The payment amount already
+		// includes any checkout discount, even when there is no growth quote.
+		if receipt.CardCents > 0 {
+			if netErr != nil && !errors.Is(netErr, sqlx.ErrNotFound) {
+				return netErr
+			}
+			if netErr == nil && materialNet != receipt.CardCents {
+				return common.ErrParam
+			}
+			materialNet, netErr = receipt.CardCents, nil
+		}
 		if netErr == nil {
 			if materialNet < 0 || materialNet > r.Base {
 				return common.ErrParam
@@ -263,13 +287,6 @@ func processReward(ctx context.Context, db sqlx.SqlConn, id int64) error {
 			return netErr
 		}
 		if o.Status != "completed" || !o.Mature {
-			return nil
-		}
-		var pendingRefund int
-		if e := tx.QueryRowCtx(ctx, &pendingRefund, "SELECT COUNT(*) FROM askxuan_payment.refund f JOIN askxuan_payment.payment p ON p.id=f.payment_id WHERE p.order_no=? AND p.order_type='diy_order' AND f.status IN ('pending','processing')", r.OrderNo); e != nil {
-			return e
-		}
-		if pendingRefund > 0 {
 			return nil
 		}
 		if e := grantReward(ctx, tx, r); e != nil {
@@ -430,19 +447,45 @@ type DesignRewardGroup struct {
 	AmountCents int64  `db:"amount_cents" json:"amountCents"`
 }
 
-// Group attributed orders across all revisions, never counts of copies or unpaid checkout snapshots.
+// Snapshots exist before payment. Show a card reward only after its base has
+// been reconciled to the net payment, including any checkout discount.
+const paidRewardOrder = `EXISTS(SELECT 1 FROM diy_order o WHERE o.id=r.order_id
+ AND o.status<>'cancelled' AND o.payment_status='success' AND o.user_id<>r.creator_id
+ AND EXISTS(` + publicationPayment + realReceipt + `
+ AND (pay.channel<>'stripe' OR r.base_cents=ROUND(pay.amount*100)))
+ AND NOT EXISTS(SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment rp ON rp.id=f.payment_id
+ WHERE rp.order_no=o.order_no AND rp.order_type='diy_order' AND f.status IN ('pending','processing','success')))`
+
+const visibleReward = `(r.status NOT IN ('pending','settled') OR ` + paidRewardOrder + `)`
+
 func DesignRewards(ctx context.Context, db sqlx.Session, creator string, designID int64) ([]DesignRewardGroup, error) {
 	rows := []DesignRewardGroup{}
 	err := db.QueryRowsCtx(ctx, &rows, `SELECT r.status,r.kind,COUNT(*) orders,SUM(r.amount_cents) amount_cents
-		FROM creator_reward r JOIN diy_order o ON o.id=r.order_id
-		WHERE r.creator_id=? AND r.design_id=?
-		AND (r.status IN ('cancelled','excluded','review_required') OR
-			(r.status IN ('pending','settled') AND o.status<>'cancelled' AND o.payment_status='success'
-			AND o.user_id<>r.creator_id AND EXISTS (
-				SELECT 1 FROM askxuan_payment.payment p WHERE p.order_no=o.order_no AND p.order_type='diy_order'
-				AND p.user_id=o.user_id AND p.status='success' AND p.channel IN ('wechat','alipay','balance'))
-			AND NOT EXISTS (SELECT 1 FROM askxuan_payment.refund f JOIN askxuan_payment.payment p ON p.id=f.payment_id
-				WHERE p.order_no=o.order_no AND p.order_type='diy_order' AND f.status='success')))
+		FROM creator_reward r WHERE r.creator_id=? AND r.design_id=? AND `+visibleReward+`
 		GROUP BY r.status,r.kind ORDER BY r.status,r.kind`, creator, designID)
 	return rows, err
+}
+
+func PendingCreatorCash(ctx context.Context, db sqlx.Session, user string) (int64, error) {
+	var cents int64
+	err := db.QueryRowCtx(ctx, &cents, `SELECT COALESCE(SUM(r.amount_cents),0) FROM creator_reward r
+		WHERE r.creator_id=? AND r.status='pending' AND r.kind='cash' AND `+paidRewardOrder, user)
+	return cents, err
+}
+
+// Operations can inspect unpaid snapshots, but they are not pending earnings for a creator.
+func CreatorRewardHistory(ctx context.Context, db sqlx.Session, user string, admin bool, offset int) ([]CreatorReward, int64, error) {
+	query := " FROM creator_reward r"
+	var args []any
+	if !admin {
+		query += " WHERE r.creator_id=? AND " + visibleReward
+		args = append(args, user)
+	}
+	var total int64
+	if err := db.QueryRowCtx(ctx, &total, "SELECT COUNT(*)"+query, args...); err != nil {
+		return nil, 0, err
+	}
+	rows := []CreatorReward{}
+	err := db.QueryRowsCtx(ctx, &rows, "SELECT "+rewardFields+query+" ORDER BY r.id DESC LIMIT 20 OFFSET ?", append(args, offset)...)
+	return rows, total, err
 }
