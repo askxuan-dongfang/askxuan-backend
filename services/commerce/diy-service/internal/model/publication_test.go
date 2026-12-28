@@ -587,6 +587,14 @@ func TestPublicationMySQL(t *testing.T) {
 					if order.CreatorId != "" || order.CreatorShareRate != 0 {
 						t.Fatalf("demo source gained a creator: %+v", order)
 					}
+					var snapshot pricingSnapshot
+					if err := json.Unmarshal([]byte(order.PricingSnapshot), &snapshot); err != nil {
+						t.Fatal(err)
+					}
+					sim := snapshot.SimulatedReward
+					if sim == nil || sim.CreatorID != d.UserId || sim.DesignID != d.Id || sim.PublicationID != p.Id || sim.AmountCents != 100 {
+						t.Fatalf("demo attribution must follow the original publication, got %+v", sim)
+					}
 					// A real downstream payment must not turn a demo root into income.
 					exec("INSERT INTO askxuan_payment.payment(payment_no,user_id,order_type,order_no,amount,channel,status) VALUES(?,?,'diy_order',?,?,'alipay','success')", order.OrderNo, order.UserId, order.OrderNo, order.TotalFee)
 					if err := NewCreatorEarningModel(db).RecordPaymentSuccess(ctx, order.OrderNo, order.OrderNo); err != nil {
@@ -1014,5 +1022,56 @@ func TestPublicationMySQL(t *testing.T) {
 		if later := checkout(b, b.UserId, "custom"); later.CreatorId != "" {
 			t.Fatal("checkout after committed refund gained new attribution")
 		}
+	})
+	t.Run("approved mock source to independent simulation checkout", func(t *testing.T) {
+		design := newDesign("991101")
+		ids := make([]int64, 10)
+		for i := range ids {
+			ids[i] = material.Id
+		}
+		design.DesignData = publicationDocument(ids...)
+		design.TotalPrice = 200
+		if e := designs.UpdateOwned(ctx, design, design.Revision); e != nil {
+			t.Fatal(e)
+		}
+		design, e := designs.FindOne(ctx, design.Id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		ownOrder(design, DiyStatusInMaking, "success", "mock")
+		design = publish(design)
+		proof := func(o *DiyOrder, want bool) {
+			t.Helper()
+			var snap pricingSnapshot
+			if err := json.Unmarshal([]byte(o.PricingSnapshot), &snap); err != nil {
+				t.Fatal(err)
+			}
+			if o.CreatorId != "" || (snap.SimulatedReward != nil) != want {
+				t.Fatalf("simulated source %+v, monetary %q", snap.SimulatedReward, o.CreatorId)
+			}
+			if want && (snap.SimulatedReward.AmountCents != 1000 || snap.SimulatedReward.CreatorID != design.UserId) {
+				t.Fatal(snap.SimulatedReward)
+			}
+		}
+		proof(checkout(design, design.UserId, "design_square"), false)
+		original := copyOf(design, "991102")
+		o := checkout(original, original.UserId, "custom")
+		proof(o, true)
+		// The cashier integration test consumes this exact pending order.
+		exec("UPDATE diy_order SET order_no='DEMO-LINK-991102' WHERE id=?", o.Id)
+		changed := copyOf(design, "991103")
+		changed.DesignData = publicationDocument(material.Id)
+		if e := designs.UpdateOwned(ctx, changed, changed.Revision); e != nil {
+			t.Fatal(e)
+		}
+		changed, e = designs.FindOne(ctx, changed.Id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		proof(checkout(changed, changed.UserId, "custom"), false)
+		if _, e := ChangePublicationStatus(ctx, appDB, design.Id, design.Revision, design.UserId, DesignStatusPrivate, false, nil); e != nil {
+			t.Fatal(e)
+		}
+		proof(checkout(original, original.UserId, "custom"), false)
 	})
 }

@@ -66,6 +66,28 @@ func registerCashier(server *rest.Server, s *svc.ServiceContext) {
 		}
 		return true
 	}
+	add("GET", "simulated-rewards", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page, design := 1, int64(0)
+		var err error
+		if raw := q.Get("page"); raw != "" {
+			page, err = strconv.Atoi(raw)
+		}
+		if raw := q.Get("designId"); raw != "" && err == nil {
+			design, err = strconv.ParseInt(raw, 10, 64)
+		}
+		if err != nil {
+			common.JsonError(w, common.ErrParam)
+			return
+		}
+		history, err := s.Cashier.SimulationHistory(r.Context(), user(r), q.Get("kind"), design, page)
+		if err != nil {
+			cashError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		common.Ok(w, history)
+	})
 	add("GET", "garden", func(w http.ResponseWriter, r *http.Request) {
 		result, err := s.Cashier.Garden(r.Context(), user(r))
 		if err != nil {

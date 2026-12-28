@@ -140,7 +140,7 @@ func testStripeMySQL(t *testing.T, db sqlx.SqlConn) {
 		exec("CREATE TABLE points_account(user_id VARCHAR(64) PRIMARY KEY,balance BIGINT DEFAULT 0)")
 		exec("CREATE TABLE points_ledger(user_id VARCHAR(64),event_key VARCHAR(128) UNIQUE,kind VARCHAR(24),delta BIGINT,balance_after BIGINT,reference_no VARCHAR(64))")
 		demo := Store{DB: db, Mock: true}
-		if info, e := demo.DIYBenefits(ctx, []int64{7}); e != nil || info.Mode != "simulation" || info.EligibleMaterials || info.RateBps != 500 || info.CapCents != 2000 || info.WaitDays != 7 || !info.Enabled {
+		if info, e := demo.DIYBenefits(ctx, []int64{7}); e != nil || info.Mode != "simulation" || !info.SimulatedRewards || info.EligibleMaterials || info.RateBps != 500 || info.CapCents != 2000 || info.WaitDays != 7 || !info.Enabled {
 			t.Fatal(info, e)
 		}
 		for _, live := range []bool{false, true} {
@@ -151,7 +151,7 @@ func testStripeMySQL(t *testing.T, db sqlx.SqlConn) {
 			if info, e := store.DIYBenefits(ctx, []int64{7, 42}); e != nil || info.EligibleMaterials {
 				t.Fatal(info, e)
 			}
-			if info, e := store.DIYBenefits(ctx, []int64{7}); e != nil || info.EligibleMaterials != live || info.PointsEveryCents != 10000 {
+			if info, e := store.DIYBenefits(ctx, []int64{7}); e != nil || info.SimulatedRewards || info.EligibleMaterials != live || info.PointsEveryCents != 10000 {
 				t.Fatal(info, e)
 			}
 			no := fmt.Sprintf("D-copy-%t", live)

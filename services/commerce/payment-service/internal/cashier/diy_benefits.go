@@ -10,6 +10,7 @@ import (
 // DIYBenefits is a public preview, never a checkout authorization. It exposes
 // neither the material allowlist nor account or withdrawal details.
 type DIYBenefits struct {
+	SimulatedRewards  bool   `db:"-" json:"simulatedRewards"`
 	Enabled           bool   `db:"enabled" json:"enabled"`
 	Kind              string `db:"kind" json:"kind"`
 	RateBps           int64  `db:"rate_bps" json:"rateBps"`
@@ -31,6 +32,7 @@ func (s *Store) DIYBenefits(ctx context.Context, ids []int64) (DIYBenefits, erro
 	switch {
 	case s.Mock:
 		info.Mode = "simulation"
+		info.SimulatedRewards = true
 	case s.Stripe != nil && !s.Stripe.Live:
 		info.Mode = "test"
 	case s.Stripe != nil && len(s.Stripe.MaterialIDs) > 0:

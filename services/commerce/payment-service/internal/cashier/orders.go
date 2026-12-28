@@ -48,13 +48,14 @@ type DIYReceipt struct {
 }
 
 type CheckoutResult struct {
-	DIY           *DIYReceipt `json:"diy,omitempty"`
-	GardenOrderNo string      `json:"gardenOrderNo,omitempty"`
-	Id            int64       `json:"id"`
-	PaymentNo     string      `json:"paymentNo"`
-	Status        string      `json:"status"`
-	Channel       string      `json:"channel"`
-	PayURL        string      `json:"payUrl,omitempty"`
+	SimulatedPoints *int64      `json:"simulatedPoints,omitempty"`
+	DIY             *DIYReceipt `json:"diy,omitempty"`
+	GardenOrderNo   string      `json:"gardenOrderNo,omitempty"`
+	Id              int64       `json:"id"`
+	PaymentNo       string      `json:"paymentNo"`
+	Status          string      `json:"status"`
+	Channel         string      `json:"channel"`
+	PayURL          string      `json:"payUrl,omitempty"`
 }
 type querySession interface {
 	QueryRowCtx(context.Context, any, string, ...any) error
@@ -163,6 +164,9 @@ func (s *Store) Quote(ctx context.Context, user string, r OrderRequest) (Quote, 
 		return Quote{}, balance.ErrConflict
 	}
 	quote := Quote{Cents: o.Cents, MockEnabled: s.Mock, Experience: common.IsExperienceOrder(r.OrderNo)}
+	if s.Mock && simulatedPurchase(r.OrderType, r.OrderNo) {
+		quote.PointsEveryCents = points.CentsPerPoint
+	}
 	if s.Stripe != nil && !quote.Experience && !s.Mock {
 		quote.StripeEnabled, e = s.Stripe.eligible(ctx, s.DB, r)
 		if e != nil {
@@ -194,7 +198,15 @@ func (s *Store) Checkout(ctx context.Context, user string, r OrderRequest) (Chec
 	if err != nil {
 		return CheckoutResult{}, err
 	}
-	return CheckoutResult{Id: p.Id, PaymentNo: p.PaymentNo, Channel: p.Channel, Status: p.Status}, nil
+	out := CheckoutResult{Id: p.Id, PaymentNo: p.PaymentNo, Channel: p.Channel, Status: p.Status}
+	if p.Channel == "mock" && simulatedPurchase(p.OrderType, p.OrderNo) {
+		var earned int64
+		if err := s.DB.QueryRowCtx(ctx, &earned, "SELECT COALESCE(SUM(points),0) FROM demo_purchase_reward WHERE payment_id=? AND buyer_id=?", p.Id, user); err != nil {
+			return CheckoutResult{}, err
+		}
+		out.SimulatedPoints = &earned
+	}
+	return out, nil
 }
 
 // Pay is the synchronous simulation path. Only a verified Stripe result settles a card order.
@@ -247,6 +259,9 @@ func (s *Store) Pay(ctx context.Context, user string, r OrderRequest) (*model.Pa
 			return e
 		}
 		p = model.Payment{Id: id, PaymentNo: no, UserId: user, OrderType: r.OrderType, OrderNo: r.OrderNo, Amount: float64(o.Cents) / 100, Channel: r.Channel, Status: "success", TradeNo: trade}
+		if err := recordSimulation(ctx, tx, &p, o.Cents); err != nil {
+			return err
+		}
 		return settleOrder(ctx, tx, &p)
 	})
 	return &p, e
