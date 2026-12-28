@@ -127,7 +127,7 @@ func AuthWithOptions(secret string, noAuthPaths []string, options AuthOptions) f
 
 			publicRead := false
 			if r.Method == http.MethodGet {
-				publicRead = r.URL.Path == "/api/v1/ai/catalog-translations" || r.URL.Path == "/api/v1/payments/growth/public/rules" ||
+				publicRead = r.URL.Path == "/api/v1/payments/diy-benefits" || r.URL.Path == "/api/v1/ai/catalog-translations" || r.URL.Path == "/api/v1/payments/growth/public/rules" ||
 					r.URL.Path == "/api/v1/marketing/activities" || strings.HasPrefix(r.URL.Path, "/api/v1/marketing/activities/")
 				for _, p := range whitelist {
 					if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {

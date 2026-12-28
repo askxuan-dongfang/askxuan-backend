@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 container="askxuan-diy-publication-test-$$"
-cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -fv "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --name "$container" -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=askxuan -p 127.0.0.1::3306 mysql:8.0 >/dev/null
+docker run -d --name "$container" -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=askxuan -p 127.0.0.1::3306 "${MYSQL_TEST_IMAGE:-mysql:8.0}" >/dev/null
 ready=0
 for attempt in $(seq 1 60); do
   if docker exec "$container" mysql -h127.0.0.1 -uroot -D askxuan -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
@@ -25,12 +25,16 @@ CREATE USER 'diy_user'@'%' IDENTIFIED BY 'disposable-plaza-test';
 GRANT ALL PRIVILEGES ON askxuan_diy.* TO 'diy_publication_app'@'%';
 GRANT SELECT ON askxuan_payment.payment TO 'diy_publication_app'@'%';
 GRANT SELECT ON askxuan_payment.refund TO 'diy_publication_app'@'%';
+GRANT SELECT ON askxuan_payment.growth_quote TO 'diy_publication_app'@'%';
+GRANT SELECT (payment_id,live_mode,session_id,gross_cents,dispute_status) ON askxuan_payment.stripe_checkout TO 'diy_publication_app'@'%';
 GRANT ALL PRIVILEGES ON askxuan_diy.* TO 'diy_user'@'%';
 GRANT SELECT ON askxuan_payment.payment TO 'diy_user'@'%';
 GRANT SELECT ON askxuan_payment.refund TO 'diy_user'@'%';
+CREATE USER IF NOT EXISTS 'payment_user'@'%' ACCOUNT LOCK;
 SELECT VERSION() AS mysql_version, @@transaction_isolation AS isolation_level;
 SHOW GRANTS FOR 'diy_publication_app'@'%';
 SQL
+docker exec -i "$container" mysql -uroot < scripts/db/20261228_diy_creator_benefits.sql
 # Apply the exact additive column grant twice; the plaza tests use this account.
 docker exec -i "$container" mysql -uroot < scripts/db/20261118_diy_plaza_author_permissions.sql
 docker exec -i "$container" mysql -uroot < scripts/db/20261118_diy_plaza_author_permissions.sql

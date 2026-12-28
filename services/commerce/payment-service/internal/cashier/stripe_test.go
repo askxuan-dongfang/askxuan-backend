@@ -25,6 +25,7 @@ type simulatedStripe struct {
 	total       int64
 	refundState string
 	garden      bool
+	live        bool
 	amount      int64
 }
 
@@ -57,7 +58,7 @@ func (f *simulatedStripe) RoundTrip(req *http.Request) (*http.Response, error) {
 		if f.state == "complete" {
 			paid = "paid"
 		}
-		body = fmt.Sprintf(`{"object":"checkout.session","id":"cs_%s","mode":"payment","currency":"cny","client_reference_id":"%s","amount_total":%d,"status":"%s","payment_status":"%s","livemode":false,"payment_intent":"pi_%s","url":"https://checkout.stripe.com/c/pay/test"}`, f.ref, f.ref, f.total, f.state, paid, f.ref)
+		body = fmt.Sprintf(`{"object":"checkout.session","id":"cs_%s","mode":"payment","currency":"cny","client_reference_id":"%s","amount_total":%d,"status":"%s","payment_status":"%s","livemode":%t,"payment_intent":"pi_%s","url":"https://checkout.stripe.com/c/pay/test"}`, f.ref, f.ref, f.total, f.state, paid, f.live, f.ref)
 	case strings.HasPrefix(path, "/v1/refunds"):
 		if req.Method == "POST" && (req.Form.Get("payment_intent") != "pi_"+f.ref || req.Form.Get("amount") != amount || !strings.HasPrefix(req.Header.Get("Idempotency-Key"), "refund:RF")) {
 			f.t.Fatal("wrong refund request")
@@ -114,7 +115,7 @@ func testStripeMySQL(t *testing.T, db sqlx.SqlConn) {
 	exec("CREATE TABLE payment_log(payment_id BIGINT,action VARCHAR(20),request TEXT,response TEXT,create_time DATETIME)")
 	exec("ALTER TABLE askxuan_order.shop_order ADD id BIGINT AUTO_INCREMENT UNIQUE, ADD address_id BIGINT DEFAULT 1")
 	exec("CREATE TABLE askxuan_order.shop_order_item(order_id BIGINT, product_id BIGINT)")
-	exec("ALTER TABLE askxuan_diy.diy_order ADD id BIGINT AUTO_INCREMENT UNIQUE, ADD address_id BIGINT DEFAULT 1, ADD source VARCHAR(16) DEFAULT 'custom', ADD creator_id VARCHAR(32) DEFAULT '', ADD creator_share_rate INT DEFAULT 0, ADD material_fee DECIMAL(12,2) DEFAULT 9.9")
+	exec("ALTER TABLE askxuan_diy.diy_order ADD id BIGINT AUTO_INCREMENT UNIQUE, ADD address_id BIGINT DEFAULT 1, ADD design_snapshot TEXT, ADD source VARCHAR(16) DEFAULT 'custom', ADD creator_id VARCHAR(32) DEFAULT '', ADD creator_share_rate INT DEFAULT 0, ADD material_fee DECIMAL(12,2) DEFAULT 9.9")
 	exec("CREATE TABLE askxuan_diy.diy_order_item(order_id BIGINT, material_id BIGINT)")
 	exec("INSERT INTO askxuan_diy.diy_order(order_no,user_id,total_fee,status,payment_status,pricing_snapshot) VALUES('D-card','20',9.9,'pending_review','pending','{}')")
 	exec("INSERT INTO askxuan_diy.diy_order_item SELECT id,7 FROM askxuan_diy.diy_order WHERE order_no='D-card'")
@@ -133,6 +134,67 @@ func testStripeMySQL(t *testing.T, db sqlx.SqlConn) {
 	if closed, e := s.CheckoutStatus(ctx, "20", diy.PaymentNo, true); e != nil || closed.Status != "closed" {
 		t.Fatal(closed, e)
 	}
+	t.Run("DIY benefits use buyer net and verified payment mode", func(t *testing.T) {
+		exec("CREATE TABLE askxuan_diy.creator_reward_policy(id BIGINT PRIMARY KEY, enabled TINYINT,kind VARCHAR(12),rate_bps INT,cap_cents INT,wait_days INT)")
+		exec("INSERT INTO askxuan_diy.creator_reward_policy VALUES(1,1,'cash',500,2000,7)")
+		exec("CREATE TABLE points_account(user_id VARCHAR(64) PRIMARY KEY,balance BIGINT DEFAULT 0)")
+		exec("CREATE TABLE points_ledger(user_id VARCHAR(64),event_key VARCHAR(128) UNIQUE,kind VARCHAR(24),delta BIGINT,balance_after BIGINT,reference_no VARCHAR(64))")
+		demo := Store{DB: db, Mock: true}
+		if info, e := demo.DIYBenefits(ctx, []int64{7}); e != nil || info.Mode != "simulation" || info.EligibleMaterials || info.RateBps != 500 || info.CapCents != 2000 || info.WaitDays != 7 || !info.Enabled {
+			t.Fatal(info, e)
+		}
+		for _, live := range []bool{false, true} {
+			card, api := fixtureStripe(t)
+			card.Live, api.live = live, live
+			api.amount, api.total = 80600, 80600
+			store := Store{Stripe: card, DB: db}
+			if info, e := store.DIYBenefits(ctx, []int64{7, 42}); e != nil || info.EligibleMaterials {
+				t.Fatal(info, e)
+			}
+			if info, e := store.DIYBenefits(ctx, []int64{7}); e != nil || info.EligibleMaterials != live || info.PointsEveryCents != 10000 {
+				t.Fatal(info, e)
+			}
+			no := fmt.Sprintf("D-copy-%t", live)
+			exec(`INSERT INTO askxuan_diy.diy_order(order_no,user_id,total_fee,material_fee,status,payment_status,pricing_snapshot,source,creator_id,design_snapshot) VALUES(?,'20',806,806,'pending_review','pending','{}','design_square','21','{"rewardPublicationId":1,"rewardDesignId":2}')`, no)
+			exec("INSERT INTO askxuan_diy.diy_order_item SELECT id,7 FROM askxuan_diy.diy_order WHERE order_no=?", no)
+			r := OrderRequest{OrderType: "diy_order", OrderNo: no, Channel: "stripe", ExpectedCents: 80600}
+			q, e := store.GrowthQuote(ctx, "20", r)
+			if e != nil || !q.StripeEnabled || (q.PointsEveryCents == 10000) != live {
+				t.Fatal(q, e)
+			}
+			started, e := store.Checkout(ctx, "20", r)
+			if e != nil {
+				t.Fatal(e)
+			}
+			api.state = "complete"
+			for range 2 {
+				p, e := store.CheckoutStatus(ctx, "20", started.PaymentNo, false)
+				if e != nil || p.Status != "success" || (p.DIY != nil) != live || (live && (p.DIY.Points != 8 || p.DIY.AmountCents != 80600)) {
+					t.Fatal(p, e)
+				}
+			}
+			check := func(want int) {
+				t.Helper()
+				var got int
+				if e := db.QueryRowCtx(ctx, &got, "SELECT COALESCE(SUM(balance),0) FROM points_account WHERE user_id='20'"); e != nil || got != want {
+					t.Fatalf("points=%d want=%d err=%v", got, want, e)
+				}
+			}
+			if live {
+				check(8)
+			} else {
+				check(0)
+			}
+			api.refundState = "succeeded"
+			if _, e := store.QueueRefund(ctx, started.PaymentNo, 806, "return"); e != nil {
+				t.Fatal(e)
+			}
+			if e := store.Recheck(ctx, started.PaymentNo); e != nil {
+				t.Fatal(e)
+			}
+			check(0)
+		}
+	})
 	exec("INSERT INTO askxuan_order.shop_order(order_no,user_id,pay_amount,status,payment_expire_time) VALUES('SHOP-card','20',9.9,'pending_payment',NOW()+INTERVAL 15 MINUTE)")
 	exec("INSERT INTO askxuan_order.shop_order_item SELECT id,42 FROM askxuan_order.shop_order WHERE order_no='SHOP-card'")
 	req.OrderType = "shop_order"
