@@ -1,0 +1,43 @@
+diff --git a/internal/application/repository/retriever/postgres/repository.go b/internal/application/repository/retriever/postgres/repository.go
+--- a/internal/application/repository/retriever/postgres/repository.go
++++ b/internal/application/repository/retriever/postgres/repository.go
+@@ -811,19 +811,22 @@
+ func generatedQuestionExclusionClause(kbIDs []string) clause.Expression {
+-	if len(kbIDs) == 0 {
+-		return nil
+-	}
+-	placeholders := make([]string, len(kbIDs))
+-	vars := make([]interface{}, len(kbIDs))
+-	for i, id := range kbIDs {
+-		placeholders[i] = "?"
+-		vars[i] = id
+-	}
+-	return clause.Expr{
+-		SQL: fmt.Sprintf(
+-			"NOT (knowledge_base_id IN (%s) AND %s)",
+-			strings.Join(placeholders, ", "),
+-			types.GeneratedQuestionRowPredicate(""),
+-		),
+-		Vars: vars,
+-	}
++	if len(kbIDs) == 0 {
++		return nil
++	}
++	placeholders := make([]string, len(kbIDs))
++	vars := make([]interface{}, len(kbIDs))
++	for i, id := range kbIDs {
++		placeholders[i] = "?"
++		vars[i] = id
++	}
++	// WeKnora #5611 and #6326. Keep column comparisons and concatenation
++	// operators out of ParadeDB's score-ordered query.
++	return clause.Expr{
++		SQL: fmt.Sprintf(
++			"NOT (knowledge_base_id IN (%s) AND source_type = %d AND chunk_id <> '' "+
++				"AND starts_with(source_id, concat(chunk_id, '-')))",
++			strings.Join(placeholders, ", "),
++			types.ChunkSourceType,
++		),
++		Vars: vars,
++	}
+ }

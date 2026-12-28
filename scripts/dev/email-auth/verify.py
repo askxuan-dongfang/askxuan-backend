@@ -6,13 +6,15 @@ Redis; browser visual CAPTCHA acceptance is verified separately.
 import hashlib,hmac,json,re,secrets,socket,time,urllib.request,urllib.error
 BASE='http://127.0.0.1:58081/api/v1/auth/'
 GATE='http://127.0.0.1:58080'
+REDIS_PORT=56379
+MAILPIT_PORT=58025
 SECRET=b'isolated-email-auth-fixture-signing-key-not-production'
 def digest(v):return hmac.new(SECRET,v.encode(),hashlib.sha256).hexdigest()
 def redis(*parts):
     data=b'*'+str(len(parts)).encode()+b'\r\n'
     for p in parts:
         p=str(p).encode();data+=b'$'+str(len(p)).encode()+b'\r\n'+p+b'\r\n'
-    with socket.create_connection(('127.0.0.1',56379),timeout=5) as s:
+    with socket.create_connection(('127.0.0.1',REDIS_PORT),timeout=5) as s:
         s.sendall(data);result=s.recv(4096)
         assert not result.startswith(b'-'),result
         return result
@@ -36,10 +38,10 @@ def ok(result):
     return result.get('data',{})
 def code_from_mail(email):
     for _ in range(30):
-        messages=request('http://127.0.0.1:58025/api/v1/messages')[1]['messages']
+        messages=request(f'http://127.0.0.1:{MAILPIT_PORT}/api/v1/messages')[1]['messages']
         for m in messages:
             if any(x['Address']==email for x in m['To']):
-                mail=request('http://127.0.0.1:58025/api/v1/message/'+m['ID'])[1]
+                mail=request(f'http://127.0.0.1:{MAILPIT_PORT}/api/v1/message/'+m['ID'])[1]
                 return re.search(r'验证码为 (\d{6})',mail['Text']).group(1)
         time.sleep(.1)
     raise AssertionError('SMTP message missing')
