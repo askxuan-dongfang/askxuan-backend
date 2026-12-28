@@ -1531,6 +1531,22 @@ INSERT IGNORE INTO `askxuan_order`.`shop_order_logistics` SELECT * FROM `askxuan
 CREATE TABLE IF NOT EXISTS `askxuan_order`.`return_order` LIKE `askxuan_shop`.`return_order`;
 INSERT IGNORE INTO `askxuan_order`.`return_order` SELECT * FROM `askxuan_shop`.`return_order`;
 
+-- 商城退款状态和退款请求在同一个订单库事务内提交。与 scripts/db/outbox.sql 保持一致。
+CREATE TABLE IF NOT EXISTS `askxuan_order`.`outbox` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `aggregate_id` VARCHAR(64) NOT NULL COMMENT '业务聚合 ID（如退货单号 return_no）',
+    `message_type` VARCHAR(64) NOT NULL COMMENT '消息类型（如 refund.request）',
+    `payload` TEXT NOT NULL COMMENT 'JSON 消息体',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/sent/failed',
+    `retry_count` INT NOT NULL DEFAULT 0 COMMENT '重试次数（达到 5 次后标记为 failed）',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    INDEX `idx_status` (`status`),
+    INDEX `idx_aggregate` (`aggregate_id`),
+    INDEX `idx_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事务性发件箱（order-service 异步消息投递）';
+
 CREATE DATABASE IF NOT EXISTS `askxuan_payment` DEFAULT CHARACTER SET utf8mb4;
 CREATE TABLE IF NOT EXISTS `askxuan_payment`.`payment` LIKE `askxuan_shop`.`payment`;
 INSERT IGNORE INTO `askxuan_payment`.`payment` SELECT * FROM `askxuan_shop`.`payment`;

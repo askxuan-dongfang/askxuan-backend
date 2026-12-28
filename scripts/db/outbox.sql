@@ -1,7 +1,7 @@
 -- ============================================================
 -- Outbox 表（事务性发件箱，用于 order-service 异步消息可靠投递）
 -- 阶段 5：order→payment 退款异步化 + Outbox 模式改造
--- 执行方式：mysql -uroot -proot123 < outbox.sql
+-- 在订单库创建后执行。脚本可重复运行。
 -- ============================================================
 
 -- outbox 表必须与 return_order 表位于同一数据库（事务原子性要求）。
@@ -25,5 +25,5 @@ CREATE TABLE IF NOT EXISTS `outbox` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事务性发件箱（order-service 异步消息投递）';
 
 -- 验证：
---   DESC askxuan_shop.outbox;
---   SELECT status, COUNT(*) FROM askxuan_shop.outbox GROUP BY status;
+--   DESC askxuan_order.outbox;
+--   SELECT status, COUNT(*) FROM askxuan_order.outbox GROUP BY status;

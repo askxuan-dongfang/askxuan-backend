@@ -50,6 +50,32 @@ func TestReviewPostCommitsBusinessAndAuditStateTogether(t *testing.T) {
 	}
 }
 
+func TestRejectedPostResubmitsUsingTheSameQueue(t *testing.T) {
+	m, mock := newMockModel(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE post SET status='pending'").WithArgs("P1", "owner").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE askxuan_audit.audit_queue q JOIN post .*q.status='rejected'.*p.status='pending'").
+		WithArgs(`{"postId":"P1"}`, "P1", "owner").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO askxuan_audit.audit_log.*SELECT audit_id,'submit'").
+		WithArgs("P1").WillReturnResult(sqlmock.NewResult(6, 1))
+	mock.ExpectCommit()
+	mock.ExpectQuery("SELECT "+postRows+" FROM post").WithArgs("P1", "owner").WillReturnRows(postRowsResult("pending"))
+	mock.ExpectQuery("SELECT id,media_id,asset_type,sort FROM post_asset").WithArgs("P1").WillReturnRows(
+		sqlmock.NewRows([]string{"id", "media_id", "asset_type", "sort"}))
+	mock.ExpectQuery("SELECT COUNT.* FROM post_like").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	mock.ExpectQuery("SELECT COUNT.* FROM master_follow").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+	post, err := m.ChangePostStatus(t.Context(), "P1", "owner", "submit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if post.Status != "pending" {
+		t.Fatal("post did not return to the moderation queue")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReviewPostRollsBackWhenAuditQueueAlreadyChanged(t *testing.T) {
 	m, mock := newMockModel(t)
 	mock.ExpectBegin()

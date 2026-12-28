@@ -29,7 +29,7 @@ else
 fi
 
 echo "==> Applying idempotent forward migrations..."
-for migration in scripts/db/20*.sql; do
+for migration in scripts/db/outbox.sql scripts/db/20*.sql; do
   echo "    $(basename "${migration}")"
   docker exec -i askxuan-mysql mysql --default-character-set=utf8mb4 -uroot -proot123 < "${migration}"
 done
