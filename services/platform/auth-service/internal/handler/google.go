@@ -29,6 +29,7 @@ func issueVisitor(w http.ResponseWriter, r *http.Request, sc *svc.ServiceContext
 }
 
 type googleRequest struct {
+	Channel     string `json:"channel"`
 	Action      string `json:"action"`
 	Credential  string `json:"credential"`
 	Code        string `json:"code"`
@@ -102,42 +103,87 @@ func googleAccount(ctx context.Context, sc *svc.ServiceContext, subject, verifie
 	return &account, nil
 }
 
-func registerGoogle(server *rest.Server, sc *svc.ServiceContext) bool {
-	client := strings.TrimSpace(os.Getenv("AUTH_GOOGLE_WEB_CLIENT_ID"))
-	if !strings.HasSuffix(client, ".apps.googleusercontent.com") || sc.Accounts == nil {
-		return false
+// Each client has its own Google audience, cookie and challenge purpose.
+// Existing browsers send no channel and retain their original login contract.
+type googleClient struct {
+	id, cookie, purposePrefix string
+	verifier                  googleVerification
+}
+
+func googleClients(keys oidc.KeySet) map[string]googleClient {
+	web := strings.TrimSpace(os.Getenv("AUTH_GOOGLE_WEB_CLIENT_ID"))
+	ios := strings.TrimSpace(os.Getenv("AUTH_GOOGLE_IOS_CLIENT_ID"))
+	const suffix = ".apps.googleusercontent.com"
+	valid := func(id string) bool {
+		return len(id) > len(suffix) && strings.HasSuffix(id, suffix) && !strings.ContainsAny(id, " /?#\\")
 	}
-	keySet := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), &http.Client{Timeout: 6 * time.Second}), "https://www.googleapis.com/oauth2/v3/certs")
-	verifier := oidc.NewVerifier("https://accounts.google.com", keySet, &oidc.Config{ClientID: client, SupportedSigningAlgs: []string{oidc.RS256}})
+	if !valid(web) {
+		return nil
+	}
+	makeClient := func(id, cookie, prefix string) googleClient {
+		return googleClient{
+			id: id, cookie: cookie, purposePrefix: prefix,
+			verifier: oidc.NewVerifier("https://accounts.google.com", keys, &oidc.Config{ClientID: id, SupportedSigningAlgs: []string{oidc.RS256}}),
+		}
+	}
+	clients := map[string]googleClient{"": makeClient(web, googleCookie, "")}
+	if valid(ios) && ios != web {
+		clients["ios"] = makeClient(ios, googleCookie+"-ios", "ios:")
+	}
+	return clients
+}
+
+func registerGoogle(server *rest.Server, sc *svc.ServiceContext) map[string]googleClient {
+	if sc.Accounts == nil {
+		return nil
+	}
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), &http.Client{Timeout: 6 * time.Second}), "https://www.googleapis.com/oauth2/v3/certs")
+	clients := googleClients(keys)
+	if len(clients) == 0 {
+		return nil
+	}
 	server.AddRoute(rest.Route{Method: "POST", Path: "/api/v1/auth/google/start", Handler: func(w http.ResponseWriter, r *http.Request) {
 		var in googleRequest
-		if !readGoogle(w, r, &in) || !checkHuman(w, r, sc, in.CaptchaID, in.CaptchaCode) {
+		if !readGoogle(w, r, &in) {
+			return
+		}
+		client, ok := clients[in.Channel]
+		if !ok {
+			common.JsonError(w, common.ErrParam)
+			return
+		}
+		if !checkHuman(w, r, sc, in.CaptchaID, in.CaptchaCode) {
 			return
 		}
 		nonce := identity.RandomID()
-		if err := sc.Accounts.Challenges.Save(r.Context(), "google", nonce, in.Action, 300); err != nil {
+		if err := sc.Accounts.Challenges.Save(r.Context(), "google", nonce, client.purposePrefix+in.Action, 300); err != nil {
 			common.JsonError(w, common.ErrSystem)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: googleCookie, Value: nonce, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		common.Ok(w, map[string]string{"clientId": client, "nonce": nonce})
+		http.SetCookie(w, &http.Cookie{Name: client.cookie, Value: nonce, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		common.Ok(w, map[string]string{"clientId": client.id, "nonce": nonce})
 	}})
 	server.AddRoute(rest.Route{Method: "POST", Path: "/api/v1/auth/google/finish", Handler: func(w http.ResponseWriter, r *http.Request) {
 		var in googleRequest
 		if !readGoogle(w, r, &in) {
 			return
 		}
-		cookie, err := r.Cookie(googleCookie)
+		client, ok := clients[in.Channel]
+		if !ok {
+			common.JsonError(w, common.ErrParam)
+			return
+		}
+		cookie, err := r.Cookie(client.cookie)
 		if err != nil || len(cookie.Value) != 48 {
 			common.JsonError(w, common.ErrParam)
 			return
 		}
-		if err = sc.Accounts.Challenges.Consume(r.Context(), "google", cookie.Value, in.Action, 1); err != nil {
+		if err = sc.Accounts.Challenges.Consume(r.Context(), "google", cookie.Value, client.purposePrefix+in.Action, 1); err != nil {
 			identityError(w, errors.New("登录已超时，请重新开始"))
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: googleCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		subject, email, err := verifiedGoogle(r.Context(), verifier, client, cookie.Value, in.Credential)
+		http.SetCookie(w, &http.Cookie{Name: client.cookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		subject, email, err := verifiedGoogle(r.Context(), client.verifier, client.id, cookie.Value, in.Credential)
 		if err != nil {
 			identityError(w, err)
 			return
@@ -149,5 +195,5 @@ func registerGoogle(server *rest.Server, sc *svc.ServiceContext) bool {
 		}
 		issueVisitor(w, r, sc, account)
 	}})
-	return true
+	return clients
 }

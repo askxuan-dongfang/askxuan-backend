@@ -42,7 +42,7 @@ func TestProviderRequestUsesEncryptedNotification(t *testing.T) {
 	t.Setenv("WEB_PUSH_VAPID_PUBLIC_KEY", public)
 	const subject = "https://notify.example.test:8443/"
 	t.Setenv("WEB_PUSH_VAPID_SUBJECT", subject)
-	service, err := FromEnv(nil)
+	service, err := browserFromEnv(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

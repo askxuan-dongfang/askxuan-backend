@@ -228,7 +228,7 @@ type CouponUpdateReq struct {
 // CouponReceiveReq 领取优惠券
 type CouponReceiveReq struct {
 	Id     int64  `path:"id"`
-	UserId string `form:"userId"`
+	UserId string `form:"userId,optional"`
 }
 
 // CouponRecord 优惠券领取记录（我的优惠券）

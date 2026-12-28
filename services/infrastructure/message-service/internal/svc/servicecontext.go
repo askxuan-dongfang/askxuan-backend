@@ -31,7 +31,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	db := sqlx.NewMysql(c.MySQL.DataSource)
 	webPush, err := webnotify.FromEnv(db)
 	if err != nil {
-		logx.Errorf("浏览器通知未启用: %v", err)
+		logx.Errorf("部分系统通知渠道未启用: %v", err)
 	}
 	rds := redis.MustNewRedis(c.Redis)
 	consumer := mq.NewConsumer(

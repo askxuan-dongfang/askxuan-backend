@@ -90,7 +90,7 @@ func registerIdentityHandlers(server *rest.Server, sc *svc.ServiceContext) {
 	server.AddRoutes([]rest.Route{
 		{Method: "GET", Path: "/api/v1/auth/options", Handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
-			common.Ok(w, map[string]any{"passwordEnabled": true, "googleEnabled": google, "emailLogin": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "emailEnabled": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "smsEnabled": false, "agreementVersion": identity.AgreementVersion})
+			common.Ok(w, map[string]any{"passwordEnabled": true, "googleEnabled": google[""].id != "", "googleIOSClientId": google["ios"].id, "emailLogin": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "emailEnabled": sc.Accounts != nil && sc.Accounts.Mailer.Ready(), "smsEnabled": false, "agreementVersion": identity.AgreementVersion})
 		}},
 		{Method: "GET", Path: "/api/v1/auth/captcha", Handler: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")

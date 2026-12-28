@@ -14,6 +14,14 @@
 - Google 可选。设置认证服务的 `AUTH_GOOGLE_WEB_CLIENT_ID` 前，在自己的控制台登记 HTTPS 来源。未配置时不注册登录端点，不加载第三方脚本。发起登录时绑定浏览器和一次性校验值，服务端核验签发方、接收方、签名、有效期和已验证邮箱。首次关联还要验证问玄原注册邮箱，按 Google 主体编号和问玄用户编号保存唯一绑定。解除时需该邮箱的专用验证码。切换登录方式不创建另一个园区账号。[Google 身份校验指南](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
 - 客户端的展示和登录按钮不授予管理权限。Google 身份服务、邮箱投递、支付商的外部实测各自记录，不以本地替身结果代替。
 
+### 信众 iOS 端的可选 Google 登录
+
+1. 保持网页客户端配置，在同一 Google 项目为信众 App 单独登记 iOS OAuth 客户端，关联发布包标识 `com.dongfang.customer`。按 [Google 的 iOS 配置说明](https://developers.google.com/identity/sign-in/ios/start-integrating) 获取客户端 ID 和对应的反向 URL Scheme。
+2. 在认证服务环境中设置 `AUTH_GOOGLE_IOS_CLIENT_ID` 为该 iOS 客户端 ID。将同一值写入 App 构建设置 `ASKXUAN_GOOGLE_IOS_CLIENT_ID`，并把反向 Scheme 写入 `ASKXUAN_GOOGLE_CALLBACK_SCHEME`。两项均为公开标识，App 不保存 OAuth 客户端密钥。
+3. `GET /api/v1/auth/options` 在网页登录已启用、且 iOS ID 独立有效时才返回非空 `googleIOSClientId`。App 确认它与包内 `GIDClientID`、反向 Scheme 一致才显示入口。撤去 iOS ID 可单独关闭移动端入口。撤去网页 ID 会同时关闭两端。
+4. 信众在系统默认浏览器授权，依照 [Google 原生应用授权码流程](https://developers.google.com/identity/protocols/oauth2/native-app) 使用 PKCE 与 `state`，回调为反向 Scheme 加 `:/oauth2redirect`。App 访问 `/api/v1/auth/google/start` 和 `/api/v1/auth/google/finish` 时指定 `channel=ios`，使用独立的受众、一次性校验值及安全 Cookie。网页保留原请求格式。服务需经 HTTPS 提供，代理应透传 Cookie。
+5. 在隔离账号上分别验证首次关联、回到 App、已关联登录、取消或超时、解除关联及网页登录。测试不得记录验证码、授权码、令牌或 Cookie。服务单测使用本地签发的合成身份，不访问 Google。
+
 ## 心意与陈列
 
 所有支付接口位于 `/api/v1/payments` 下，仅登录信众调用。

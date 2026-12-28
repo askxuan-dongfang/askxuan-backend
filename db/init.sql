@@ -1055,6 +1055,8 @@ CREATE TABLE IF NOT EXISTS `device_token` (
   `client_type` VARCHAR(32) NOT NULL DEFAULT 'customer' COMMENT 'customer/master',
   `platform` VARCHAR(16) NOT NULL DEFAULT 'ios' COMMENT 'ios/android',
   `device_token` VARCHAR(255) NOT NULL COMMENT 'APNs/厂商推送 token',
+  `chat_identity` VARCHAR(64) NOT NULL DEFAULT '',
+  `apns_environment` VARCHAR(16) NOT NULL DEFAULT 'production',
   `bundle_id` VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'iOS bundle id',
   `app_version` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '客户端版本',
   `status` VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT 'active/inactive',
@@ -1062,6 +1064,7 @@ CREATE TABLE IF NOT EXISTS `device_token` (
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_device_token` (`device_token`),
+  KEY `idx_device_chat` (`chat_identity`,`status`),
   KEY `idx_user_client` (`user_id`,`client_type`),
   KEY `idx_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备推送 token';
@@ -1527,6 +1530,22 @@ CREATE TABLE IF NOT EXISTS `askxuan_order`.`shop_order_logistics` LIKE `askxuan_
 INSERT IGNORE INTO `askxuan_order`.`shop_order_logistics` SELECT * FROM `askxuan_shop`.`shop_order_logistics`;
 CREATE TABLE IF NOT EXISTS `askxuan_order`.`return_order` LIKE `askxuan_shop`.`return_order`;
 INSERT IGNORE INTO `askxuan_order`.`return_order` SELECT * FROM `askxuan_shop`.`return_order`;
+
+-- 商城退款状态和退款请求在同一个订单库事务内提交。与 scripts/db/outbox.sql 保持一致。
+CREATE TABLE IF NOT EXISTS `askxuan_order`.`outbox` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `aggregate_id` VARCHAR(64) NOT NULL COMMENT '业务聚合 ID（如退货单号 return_no）',
+    `message_type` VARCHAR(64) NOT NULL COMMENT '消息类型（如 refund.request）',
+    `payload` TEXT NOT NULL COMMENT 'JSON 消息体',
+    `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'pending/sent/failed',
+    `retry_count` INT NOT NULL DEFAULT 0 COMMENT '重试次数（达到 5 次后标记为 failed）',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    INDEX `idx_status` (`status`),
+    INDEX `idx_aggregate` (`aggregate_id`),
+    INDEX `idx_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='事务性发件箱（order-service 异步消息投递）';
 
 CREATE DATABASE IF NOT EXISTS `askxuan_payment` DEFAULT CHARACTER SET utf8mb4;
 CREATE TABLE IF NOT EXISTS `askxuan_payment`.`payment` LIKE `askxuan_shop`.`payment`;

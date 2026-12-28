@@ -93,6 +93,9 @@ services:
       args:
         SERVICE: services/platform/auth-service
         BINARY: auth
+    environment:
+      AUTH_GOOGLE_WEB_CLIENT_ID: ${AUTH_GOOGLE_WEB_CLIENT_ID:-}
+      AUTH_GOOGLE_IOS_CLIENT_ID: ${AUTH_GOOGLE_IOS_CLIENT_ID:-}
     ports:
       - "127.0.0.1:8081:8081"
     volumes:
@@ -274,6 +277,9 @@ services:
       WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
       WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
       WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
+      APNS_KEY_FILE: ${APNS_KEY_FILE:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
     volumes:
       - ./.docker/etc/message:/app/etc:ro
 

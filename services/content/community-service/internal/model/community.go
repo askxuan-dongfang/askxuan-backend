@@ -177,12 +177,20 @@ func (m *communityModel) findAnyPost(ctx context.Context, postNo string) (*types
 }
 
 func (m *communityModel) findAssets(ctx context.Context, postNo string) ([]types.Asset, error) {
-	var assets []types.Asset
-	err := m.conn.QueryRowsCtx(ctx, &assets, "SELECT id,media_id,asset_type,sort FROM post_asset WHERE post_no=? ORDER BY sort,id", postNo)
-	if assets == nil {
-		assets = []types.Asset{}
+	var rows []struct {
+		Id        int64  `db:"id"`
+		MediaId   int64  `db:"media_id"`
+		AssetType string `db:"asset_type"`
+		Sort      int    `db:"sort"`
 	}
-	return assets, err
+	if err := m.conn.QueryRowsCtx(ctx, &rows, "SELECT id,media_id,asset_type,sort FROM post_asset WHERE post_no=? ORDER BY sort,id", postNo); err != nil {
+		return nil, err
+	}
+	assets := make([]types.Asset, len(rows))
+	for i, row := range rows {
+		assets[i] = types.Asset{Id: row.Id, MediaId: row.MediaId, AssetType: row.AssetType, Sort: row.Sort}
+	}
+	return assets, nil
 }
 
 func (m *communityModel) CreatePost(ctx context.Context, req *types.PostWriteReq) (*types.Post, error) {
@@ -250,7 +258,31 @@ func replaceAssets(ctx context.Context, s sqlx.Session, postNo string, assets []
 }
 
 func submitAudit(ctx context.Context, s sqlx.Session, bizType, bizId, submitter string, snapshot interface{}) error {
-	b, _ := json.Marshal(snapshot)
+	b, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	// A post keeps one queue entry across revisions. Only reopen the same
+	// owner's rejected entry after the business row moved back to pending.
+	if bizType == "post" {
+		reopened, err := s.ExecCtx(ctx, `UPDATE askxuan_audit.audit_queue q
+			JOIN post p ON p.audit_id=q.id AND p.post_no=q.biz_id AND p.owner_id=q.submitter_id
+			SET q.content_snapshot=?,q.status='pending',q.auditor_id='',q.audit_time=NULL,q.audit_remark=''
+			WHERE q.biz_type='post' AND q.biz_id=? AND q.submitter_id=? AND q.status='rejected' AND p.status='pending'`,
+			string(b), bizId, submitter)
+		if err != nil {
+			return err
+		}
+		n, err := reopened.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			_, err = s.ExecCtx(ctx, `INSERT INTO askxuan_audit.audit_log(audit_id,action,operator_id,remark)
+				SELECT audit_id,'submit',owner_id,'重新提交' FROM post WHERE post_no=?`, bizId)
+			return err
+		}
+	}
 	r, err := s.ExecCtx(ctx, "INSERT INTO askxuan_audit.audit_queue(biz_type,biz_id,submitter_id,content_snapshot,status) VALUES(?,?,?,?, 'pending')", bizType, bizId, submitter, string(b))
 	if err != nil {
 		return err

@@ -25,7 +25,7 @@ type DeviceToken struct {
 
 type DeviceTokenModel interface {
 	Upsert(ctx context.Context, d *DeviceToken) (int64, error)
-	Deactivate(ctx context.Context, userId, deviceToken string) (int64, error)
+	Deactivate(ctx context.Context, identity, deviceToken string) (int64, error)
 }
 
 type defaultDeviceTokenModel struct {
@@ -41,7 +41,11 @@ func (m *defaultDeviceTokenModel) Upsert(ctx context.Context, data *DeviceToken)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
 ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id), user_id=VALUES(user_id), client_type=VALUES(client_type), platform=VALUES(platform),
 bundle_id=VALUES(bundle_id), app_version=VALUES(app_version),chat_identity=VALUES(chat_identity),apns_environment=VALUES(apns_environment),status='active', update_time=CURRENT_TIMESTAMP`
-	res, err := m.conn.ExecCtx(ctx, query,
+	db, err := m.conn.RawDB()
+	if err != nil {
+		return 0, err
+	}
+	res, err := db.ExecContext(ctx, query,
 		data.UserId, data.ClientType, data.Platform, data.DeviceToken, data.BundleId, data.AppVersion, data.ChatIdentity, data.Environment)
 	if err != nil {
 		return 0, err
@@ -53,9 +57,13 @@ bundle_id=VALUES(bundle_id), app_version=VALUES(app_version),chat_identity=VALUE
 	return id, nil
 }
 
-func (m *defaultDeviceTokenModel) Deactivate(ctx context.Context, userId, deviceToken string) (int64, error) {
-	const query = `UPDATE ` + deviceTokenTable + ` SET status='inactive', update_time=CURRENT_TIMESTAMP WHERE user_id=? AND device_token=?`
-	res, err := m.conn.ExecCtx(ctx, query, userId, deviceToken)
+func (m *defaultDeviceTokenModel) Deactivate(ctx context.Context, identity, deviceToken string) (int64, error) {
+	const query = `UPDATE ` + deviceTokenTable + ` SET status='inactive', update_time=CURRENT_TIMESTAMP WHERE chat_identity=? AND device_token=?`
+	db, err := m.conn.RawDB()
+	if err != nil {
+		return 0, err
+	}
+	res, err := db.ExecContext(ctx, query, identity, deviceToken)
 	if err != nil {
 		return 0, err
 	}

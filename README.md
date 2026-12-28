@@ -178,3 +178,15 @@ curl http://127.0.0.1:8080/api/v1/users/profile \
 - 升级已有数据库时先应用 [H5 通知迁移](scripts/db/20261208_h5_notifications.sql)。新库随 `db/init.sql` 创建订阅和发件箱。
 - 在 `message-service` 运行环境设置 `WEB_PUSH_VAPID_PUBLIC_KEY`、`WEB_PUSH_VAPID_PRIVATE_KEY` 和 `WEB_PUSH_VAPID_SUBJECT`。可用 `npx web-push generate-vapid-keys --json` 生成密钥对。私钥仅保存在服务端，重复部署使用同一密钥对。`SUBJECT` 填维护邮箱或公开 HTTPS 联系地址。
 - H5 须通过 HTTPS 提供 `/web-push-sw.js`，使用 [Nginx 配置片段](deploy/nginx/h5-html-cache.conf) 的 MIME 和缓存规则。用已授权的测试浏览器关页后复验系统通知。未配置密钥时站内通知和公告照常可用。
+
+### iOS 消息提醒
+
+用户端和大师端在登录后可从消息页或页面工具开启提醒。开启时先请求系统授权，再通过 `/api/v1/messages/device-token` 绑定本机。关闭时注销绑定。收件箱和公告仍可在应用内查看，系统授权、设备绑定和实际送达需要分别核对。
+
+- 信众设备使用 `com.dongfang.customer`，对应 `u_用户号`。大师设备使用 `com.askxuan.master`，对应 `m_大师号`。两端沿用 Web Push 的账号和角色判定。未入驻的申请人、平台和寺院管理账号不能绑定这两个应用的通知。
+- 新环境使用 `db/init.sql`。已有环境核对 [聊天设备字段](scripts/db/20260912_chat_experience.sql) 和 [消息发件箱](scripts/db/20261208_h5_notifications.sql) 是否已就绪。使用现有 `device_token` 和 `event_outbox`，无需额外表。
+- 在 `message-service` 独立配置 `APNS_KEY_FILE`、`APNS_KEY_ID`、`APNS_TEAM_ID`。前者填写进程可读的 PKCS#8 签名私钥文件路径。容器内需用部署环境的只读密钥挂载，变量指向容器内路径。私钥不要写入镜像或提交。调试包使用 sandbox，发布包使用 production。聊天和来电由 `booking-service` 单独读取相同名称的配置。
+- 消息按设备登记任务，公告按发布批次和受众登记任务。发送前复核当前设备归属、消息未读状态或公告发布版本。一小时后不再发送。锁屏只用通用提醒，点开后按已登录角色进入消息页或公告页。临时错误由现有发件箱重试，永久失效的设备停止接收。
+- 不配置 APNs 时不新增 Apple 任务，浏览器推送仍使用独立的 VAPID 配置。检测到单个渠道配置错误时保留另一渠道，排查当前日志和积压任务后再恢复配置。
+
+本地执行 `go test -count=1 ./services/infrastructure/message-service/... ./common/push ./common/mqoutbox`。单元测试使用模拟发送端和临时密钥，不发真实通知。真机验收应分别检查两端系统授权、换号与注销、未读消息跳转、定向公告和咨询来电，核对同一次发布的重试不会新增同设备发件箱任务。
